@@ -45,7 +45,7 @@ public final class LiveCaptureIndex {
     public void accept(byte[] raw,int link,long timeUs,int interfaceId)throws IOException {
         accept(raw,link,timeUs,interfaceId,0);
     }
-    public void accept(byte[] raw,int link,long timeUs,int interfaceId,int volumeNumber)throws IOException {packets++;lastUs=Math.max(lastUs,timeUs);device=interfaceId;volume=volumeNumber;try{inspector.accept(raw,link,timeUs);}catch(IOException malformed){notice("部分报文无法生成实时摘要；原始报文仍已保存，请用快照检查");}}
+    public void accept(byte[] raw,int link,long timeUs,int interfaceId,int volumeNumber)throws IOException {packets++;lastUs=Math.max(lastUs,timeUs);device=interfaceId;volume=volumeNumber;try{inspector.accept(raw,link,timeUs,interfaceId);}catch(IOException malformed){notice("部分报文无法生成实时摘要；原始报文仍已保存，请用快照检查");}}
     private void notice(String text){if(notices.size()<12)notices.add(text);}
     public void missingVolume(){notice("部分分卷已被循环覆盖，速览与快照可能缺少前段报文");}
     private void packet(String src,String dst,int protocol,byte[] b,long t)throws IOException {

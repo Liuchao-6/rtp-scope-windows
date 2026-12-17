@@ -29,6 +29,12 @@ public final class SipDetailPanel extends JPanel {
     public void showSip(SipMessage message) {
         title.setText(CallFlow.sipTitle(message));metadata.setText("时间："+Ui.stamp(message.timeUs)+"  ·  "+message.transport+"\n源："+message.src+"\n目的："+message.dst);metadata.setToolTipText("CSeq："+message.cseq+"  ·  Call-ID："+message.callId);
         setRaw(message.raw(),true);
+        if(!message.fragmentDetail.isEmpty()){
+            SimpleAttributeSet note=new SimpleAttributeSet();
+            StyleConstants.setForeground(note,message.incomplete?Ui.syntaxColor(SipSyntax.Kind.ERROR):Ui.ACCENT);
+            try{document().insertString(0,message.fragmentDetail+"\n\n",note);raw.setCaretPosition(0);}
+            catch(BadLocationException e){throw new IllegalStateException(e);}
+        }
     }
     public void showText(String heading,String context,String content){title.setText(heading);metadata.setText(context);setRaw(content,false);}
     public String original(){return original;}

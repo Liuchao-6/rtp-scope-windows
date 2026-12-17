@@ -68,7 +68,7 @@ public final class CallFlow {
         if(!title.startsWith("SIP/")){int space=title.indexOf(' ');if(space>0)title=title.substring(0,space);}
         else if(title.startsWith("SIP/2.0 "))title=title.substring(8);
         if(m.hasSdpBody())title+=" / SDP";
-        return title;
+        return m.fragmentLabel.isEmpty()?title:title+" · "+m.fragmentLabel;
     }
     private static boolean accept(String filter,String id){return filter==null||filter.isEmpty()||filter.equals(id);}
     private static boolean matches(String text,String query){return query.isEmpty()||text.toLowerCase(Locale.ROOT).contains(query);}

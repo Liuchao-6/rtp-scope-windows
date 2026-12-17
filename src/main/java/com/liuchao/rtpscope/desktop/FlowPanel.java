@@ -51,6 +51,7 @@ public final class FlowPanel extends JPanel implements Scrollable {
     public static Color color(CallFlow.Entry e) {
         if(e.source instanceof DtmfParser.Event)return Ui.POSITIVE;
         if(e.source instanceof RtpStream)return Ui.ACCENT;
+        if(((SipMessage)e.source).incomplete)return Ui.syntaxColor(SipSyntax.Kind.ERROR);
         String first=((SipMessage)e.source).firstLine;
         return Ui.syntaxColor(first.startsWith("SIP/2.0 1")?SipSyntax.Kind.PROVISIONAL:first.startsWith("SIP/2.0 2")?SipSyntax.Kind.SUCCESS:first.startsWith("SIP/2.0")?SipSyntax.Kind.ERROR:SipSyntax.Kind.METHOD);
     }

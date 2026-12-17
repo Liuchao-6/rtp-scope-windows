@@ -4,9 +4,9 @@
 
 **SIP · RTP 通话分析**，适用于 Windows 10 / 11 64 位，文件分析和语音识别均在本机完成。
 
-[下载便携版](https://github.com/Liuchao-6/rtp-scope-windows/releases/download/v0.10.4/ChaogeHuatan-0.10.4-win-x64.zip) · [离线语音模型](https://github.com/Liuchao-6/rtp-scope-windows/releases/download/v0.8.4/Huatan-SenseVoice-int8.zip) · [抓包图文教程](docs/windows-capture.md) · [Android 版](https://github.com/Liuchao-6/rtp-scope-android) · [反馈](https://github.com/Liuchao-6/rtp-scope-windows/issues)
+[下载便携版](https://github.com/Liuchao-6/rtp-scope-windows/releases/download/v0.10.5/ChaogeHuatan-0.10.5-win-x64.zip) · [离线语音模型](https://github.com/Liuchao-6/rtp-scope-windows/releases/download/v0.8.4/Huatan-SenseVoice-int8.zip) · [抓包图文教程](docs/windows-capture.md) · [Android 版](https://github.com/Liuchao-6/rtp-scope-android) · [反馈](https://github.com/Liuchao-6/rtp-scope-windows/issues)
 
-**0.10.4**：新增 RTP 通话和单独导入录音的片段截取、试听与保存；播放器、片段另存和通话资料导出均可选择 WAV / MP3。保留 TLS 分段恢复与大量信令导入功能。
+**0.10.5 更新**　支持 IPv4 和 IPv6 分片重组。抓包中未见尾片时，仍可查看可识别的 UDP INVITE，在流序图和通话体检中定位异常，点击报文可核对帧号和缺失字节范围。
 
 ## 解决的痛点
 
@@ -110,6 +110,9 @@
 ## 解密与使用范围
 
 - PCAP、RSA 私钥和 NSS TLS key log 分别导入。RSA 支持未加密 PKCS#1 / PKCS#8 `.key / .pem / .der`，适用于 TLS 1.0～1.2 RSA 密钥交换；ECDHE / TLS 1.3 需会话 key log。两类密钥仅保留在当前会话内。
+- 导入抓包时自动重组同一接口的 IPv4、IPv6 分片。点击流序图中的 UDP SIP 消息，可查看 IP ID、原始帧号、字节偏移和缺失范围。完整 RTP 分片重组后参与媒体分析。
+- 首片中有可识别的 SIP 请求行时，即使未见尾片也保留连续原文。在信令搜索中输入“未见尾片”或“缺少中间片”，也可查看通话体检。未读到完整 Call-ID 的消息可在“全部”中查看。缺首片或发生重叠冲突时查看“分析提示”。
+- 分片在单份抓包内等待重组，时间窗口为 60 秒，缓存上限为 8 MiB。端口过滤可能漏掉后续分片，需结合抓包范围及收发两端记录判断丢包位置。
 - 支持 SIP over WS / WSS、掩码、分片与 permessage-deflate；不解密 SRTP，不支持加密私钥、TLS 再协商或厂商自定义 JSON 信令。
 - G.722 支持常见 64 kbit/s；AMR 支持单声道 octet-aligned / bandwidth-efficient，不支持 CRC、robust sorting、交织封装。
 - 播放器 WAV 导出支持 1～64 声道、最长 60 分钟、RIFF 4 GiB 上限；超过双声道使用扩展 PCM WAV。普通播放器可能合并播放，支持多声道的音频工具可逐路查看。

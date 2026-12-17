@@ -70,9 +70,23 @@ final class CaptureTask {
                 // TCP contexts can precede the selected call's first SIP message.
                 if(call==null&&(volume.last<from||volume.first>to))continue;if(!volume.file.isFile()){result.missing=true;continue;}
                 try(Cursor cursor=new Cursor(volume.file,volume.bytes)){boolean sectionWritten=false;byte[] block;while((block=cursor.next())!=null){int type=(int)u32(block,0);if(type==0x0a0d0d0a){sectionWritten=false;continue;}if(type!=6)continue;long t=Cursor.time(block);
-                        include[0]=t>=from&&t<=to;if(call!=null){include[0]=false;inspector.accept(Cursor.packet(block),cursor.link(block),t);}if(!include[0])continue;
-                        long headers=0;for(byte[] h:cursor.headers)headers+=h.length;if(out==null||bytes+block.length+(sectionWritten?0:headers)>partLimit){if(out!=null)out.close();File file=new File(target,"分析快照-"+UUID.randomUUID().toString().substring(0,8)+"-"+(result.files.size()+1)+".pcapng");out=Files.newOutputStream(file.toPath(),StandardOpenOption.CREATE_NEW);result.files.add(file);bytes=0;sectionWritten=false;}
-                        if(!sectionWritten){for(byte[] h:cursor.headers){out.write(h);bytes+=h.length;}sectionWritten=true;}out.write(block);bytes+=block.length;result.packets++;result.firstUs=Math.min(result.firstUs,t);result.lastUs=Math.max(result.lastUs,t);
+                        List<byte[]> blocks;
+                        if(call!=null){
+                            include[0]=false;
+                            blocks=inspector.inspectBlocks(Cursor.packet(block),cursor.link(block),t,(int)u32(block,8),block);
+                            if(!include[0])continue;
+                        }else{
+                            if(t<from||t>to)continue;
+                            blocks=Collections.singletonList(block);
+                        }
+                        long combined=0;for(byte[] original:blocks)combined+=original.length;
+                        long headers=0;for(byte[] h:cursor.headers)headers+=h.length;if(out==null||bytes+combined+(sectionWritten?0:headers)>partLimit){if(out!=null)out.close();File file=new File(target,"分析快照-"+UUID.randomUUID().toString().substring(0,8)+"-"+(result.files.size()+1)+".pcapng");out=Files.newOutputStream(file.toPath(),StandardOpenOption.CREATE_NEW);result.files.add(file);bytes=0;sectionWritten=false;}
+                        if(!sectionWritten){for(byte[] h:cursor.headers){out.write(h);bytes+=h.length;}sectionWritten=true;}
+                        for(byte[] original:blocks){
+                            long stamp=Cursor.time(original);
+                            out.write(original);bytes+=original.length;result.packets++;
+                            result.firstUs=Math.min(result.firstUs,stamp);result.lastUs=Math.max(result.lastUs,stamp);
+                        }
                     }if(cursor.partial)result.missing=true;}
             }
             if(result.packets==0)throw new IOException("所选范围没有可分析的完整报文");return result;

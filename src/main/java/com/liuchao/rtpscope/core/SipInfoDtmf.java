@@ -9,7 +9,7 @@ public final class SipInfoDtmf {
     public static List<DtmfParser.Event> parse(Analysis analysis){
         Map<String,DtmfParser.Event> found=new LinkedHashMap<>();
         for(SipMessage m:analysis.sip){
-            if(!m.firstLine.startsWith("INFO "))continue;String content=m.headers.getOrDefault("content-type","").split(";",2)[0].trim().toLowerCase(Locale.ROOT);
+            if(m.incomplete||!m.firstLine.startsWith("INFO "))continue;String content=m.headers.getOrDefault("content-type","").split(";",2)[0].trim().toLowerCase(Locale.ROOT);
             if(!content.equals("application/dtmf-relay")&&!content.equals("application/dtmf"))continue;
             String body=m.body()==null?"":m.body();Matcher signal=Pattern.compile("(?im)^\\s*Signal\\s*=\\s*([0-9A-Da-d*#]+)\\s*$").matcher(body);String value=signal.find()?signal.group(1):content.equals("application/dtmf")?body.trim():"";
             int number=-1;if(value.matches("[0-9]"))number=value.charAt(0)-'0';else if(value.equals("*"))number=10;else if(value.equals("#"))number=11;else if(value.matches("[A-Da-d]"))number=12+Character.toUpperCase(value.charAt(0))-'A';else try{int n=Integer.parseInt(value);if(n>=10&&n<=15)number=n;}catch(NumberFormatException ignored){}

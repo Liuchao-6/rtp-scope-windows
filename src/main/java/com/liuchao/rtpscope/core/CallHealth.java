@@ -73,10 +73,21 @@ public final class CallHealth {
         }
         h.findings.add(new Finding(h.answer==null?"关注":"正常","接通状态",h.state,h.answer==null?h.invite:h.answer));
         h.findings.add(new Finding(h.end==null?"未知":"已捕获","结束信令",h.end==null?"结束未捕获，完整时长和挂断方未知":h.end.firstLine,h.end));
+        Map<String,List<SipMessage>> fragments=new LinkedHashMap<>();
+        for(SipMessage m:ms)if(!m.fragmentLabel.isEmpty())
+            fragments.computeIfAbsent(m.fragmentLabel,k->new ArrayList<>()).add(m);
+        for(List<SipMessage> group:fragments.values()){
+            SipMessage sample=group.get(0);
+            int invites=0;
+            for(SipMessage m:group)if(method(m).equals("INVITE"))invites++;
+            String summary=group.size()+" 条信令"+(invites==0?"":"，其中 INVITE "+invites+" 条");
+            if(sample.incomplete)summary+="。当前抓包中的报文不完整，请核对端口过滤、抓包范围及收发两端的分片。";
+            h.findings.add(new Finding(sample.incomplete?"关注":"信息","IP 分片 · "+sample.fragmentLabel,summary,sample));
+        }
         boolean ack=false;Set<String> seen=new HashSet<>();int retries=0;
         for(SipMessage m:ms){
             if(method(m).equals("ACK")&&h.answerUs>=0&&m.timeUs>=h.answerUs&&number(m.cseq).equals(number(h.answer.cseq))&&dialog(h,m))ack=true;
-            String key=m.src+"|"+m.dst+"|"+m.raw();if(!seen.add(key))retries++;
+            String key=m.src+"|"+m.dst+"|"+m.raw();if(!m.incomplete&&!seen.add(key))retries++;
             int code=status(m);if(code>=400)h.findings.add(new Finding(code==401||code==407?"信息":"关注","SIP 响应",m.firstLine,m));
         }
         if(h.answer!=null&&!ack)h.findings.add(new Finding("关注","ACK 未捕获","需结合抓包范围确认",h.answer));

@@ -31,6 +31,9 @@ public final class CaptureEngine {
         public void warn(String message) { warnings.put(message, warnings.getOrDefault(message, 0) + 1); }
     }
     public static final class SipMessage implements Serializable {
+        public boolean incomplete;
+        public String fragmentLabel="",fragmentDetail="";
+        public String displayLine(){return fragmentLabel.isEmpty()?firstLine:"["+fragmentLabel+"] "+firstLine;}
         public long timeUs;
         public String src, dst, transport, firstLine, callId, from, to, cseq;
         public transient String raw,body;
@@ -40,7 +43,7 @@ public final class CaptureEngine {
         public String raw(){try{return store==null?raw:new String(store.bytes(offset,length),StandardCharsets.UTF_8);}catch(IOException e){throw new UncheckedIOException(e);}}
         public String body(){try{return store==null?body:new String(store.bytes(offset+bodyAt,bodyLength),StandardCharsets.UTF_8);}catch(IOException e){throw new UncheckedIOException(e);}}
         public boolean hasSdpBody(){return store==null?body!=null&&body.trim().startsWith("v="):sdpBody;}
-        public String searchable() { return src + " " + dst + " " + raw(); }
+        public String searchable() { return src + " " + dst + " " + fragmentLabel + " " + raw(); }
         private void spill(PacketStore target,byte[] bytes,int start,int count,int bodyStart,int bodyCount)throws IOException{
             spill(target,bytes,start,count,bodyStart,bodyCount,-1);
         }
@@ -49,7 +52,7 @@ public final class CaptureEngine {
         }
         private void writeObject(ObjectOutputStream out)throws IOException{if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("导入已取消");out.defaultWriteObject();byte[] b=raw().getBytes(StandardCharsets.UTF_8);out.writeInt(b.length);out.write(b);}
         private void readObject(ObjectInputStream in)throws IOException,ClassNotFoundException{
-            in.defaultReadObject();int count=in.readInt();if(count<0||count>4*1024*1024+65540)throw new IOException("索引 SIP 长度无效");byte[] b=new byte[count];in.readFully(b);raw=new String(b,StandardCharsets.UTF_8);int end=raw.indexOf("\r\n\r\n"),delimiter=4;if(end<0){end=raw.indexOf("\n\n");delimiter=2;}body=end<0?"":raw.substring(end+delimiter);headers=parseHeaders(end<0?raw:raw.substring(0,end));PacketStore target=AnalysisCache.restoring.get();if(target!=null){target.sipMemoryBytes+=count;if(target.sipMemoryBytes>SIP_MEMORY){int bodyBytes=body.getBytes(StandardCharsets.UTF_8).length;spill(target,b,0,b.length,b.length-bodyBytes,bodyBytes);}}
+            in.defaultReadObject();int count=in.readInt();if(count<0||count>4*1024*1024+65540)throw new IOException("索引 SIP 长度无效");byte[] b=new byte[count];in.readFully(b);raw=new String(b,StandardCharsets.UTF_8);int end=raw.indexOf("\r\n\r\n"),delimiter=4;if(end<0){end=raw.indexOf("\n\n");delimiter=2;}body=incomplete||end<0?"":raw.substring(end+delimiter);headers=parseHeaders(end<0?raw:raw.substring(0,end));PacketStore target=AnalysisCache.restoring.get();if(target!=null){target.sipMemoryBytes+=count;if(target.sipMemoryBytes>SIP_MEMORY){int bodyBytes=body.getBytes(StandardCharsets.UTF_8).length;spill(target,b,0,b.length,b.length-bodyBytes,bodyBytes);}}
         }
         private static final class StoredHeaders extends AbstractMap<String,String>{
             private final SipMessage message;StoredHeaders(SipMessage value){message=value;}
@@ -145,6 +148,11 @@ public final class CaptureEngine {
     private long packetLimit=500000;
     private long inputLimit=MAX_FILE;
     private PacketSink packetSink;
+    private final IpFragments fragments=new IpFragments(this::assembled);
+    private int interfaceId,fragmentNotices;
+    private boolean visiting;
+    private byte[] captureBlock;
+    private List<byte[]> selectedBlocks;
     private Progress activeProgress;
     public interface PacketSink {
         void accept(byte[] packet,int link,long timeUs,String src,String dst,int protocol,byte[] payload)throws IOException;
@@ -154,7 +162,17 @@ public final class CaptureEngine {
     public static final class PacketInspector {
         private final CaptureEngine engine=new CaptureEngine();
         public PacketInspector(PacketSink sink){engine.packetSink=Objects.requireNonNull(sink);engine.packetLimit=Long.MAX_VALUE;}
-        public void accept(byte[] packet,int link,long timeUs)throws IOException{engine.packet(packet,link,timeUs);engine.result.warnings.clear();}
+        public void accept(byte[] packet,int link,long timeUs)throws IOException{accept(packet,link,timeUs,0);}
+        public void accept(byte[] packet,int link,long timeUs,int iface)throws IOException{
+            engine.interfaceId=iface;engine.packet(packet,link,timeUs);engine.result.warnings.clear();
+        }
+        public List<byte[]> inspectBlocks(byte[] packet,int link,long timeUs,int iface,byte[] block)throws IOException{
+            engine.captureBlock=block;
+            try{
+                accept(packet,link,timeUs,iface);
+                return engine.selectedBlocks==null?Collections.singletonList(block):engine.selectedBlocks;
+            }finally{engine.captureBlock=null;engine.selectedBlocks=null;}
+        }
     }
     public static List<SipMessage> parseSignaling(byte[] data,String src,String dst,String transport,long timeUs)throws IOException {
         CaptureEngine engine=new CaptureEngine();engine.sip(data,src,dst,transport,timeUs);return engine.result.sip;
@@ -164,7 +182,7 @@ public final class CaptureEngine {
         CaptureEngine engine=new CaptureEngine();engine.sip(data,src,dst,transport,timeUs,spans);return engine.result.sip;
     }
     public static void visitPackets(InputStream input,PacketSink sink)throws IOException{
-        CaptureEngine engine=new CaptureEngine();engine.inputLimit=MAX_DESKTOP_FILE;engine.packetLimit=20000000;engine.packetSink=sink;read(input,engine,null);
+        CaptureEngine engine=new CaptureEngine();engine.inputLimit=MAX_DESKTOP_FILE;engine.packetLimit=20000000;engine.visiting=true;engine.packetSink=sink;read(input,engine,null);
     }
     private TlsKeyLog keyLog=TlsKeyLog.empty();
     private TlsRsaKeys rsaKeys=TlsRsaKeys.empty();
@@ -300,7 +318,7 @@ public final class CaptureEngine {
                 }
             }
             if (u32(body,body.length-4,le) != block) throw new FormatException("PCAPNG 首尾块长度不一致");
-            if(section){interfaces.clear();validHeader=true;}
+            if(section){fragments.finish();interfaces.clear();validHeader=true;}
             try { if (type == 1) {
                 if (body.length < 12) throw new FormatException("PCAPNG 接口头不完整");
                 Iface f = new Iface(); f.link = u16(body,0,le); f.snap = (int)u32(body,4,le);
@@ -332,13 +350,13 @@ public final class CaptureEngine {
             if(len>end-20)throw new FormatException("PCAPNG 包长度超出已有数据");
             if(u32(body,16,le)>len)result.warn("存在被截断的抓包数据");
             double ticks=u32(body,4,le)*4294967296.0+u32(body,8,le);
-            packet(Arrays.copyOfRange(body,20,20+len),f.link,Math.round(ticks*f.resolution*1000000.0)+f.offset*1000000L);
+            interfaceId=id;packet(Arrays.copyOfRange(body,20,20+len),f.link,Math.round(ticks*f.resolution*1000000.0)+f.offset*1000000L);
         }else {
             if(interfaces.isEmpty()||interfaces.get(0)==null||end<4)throw new FormatException("PCAPNG 简单包损坏");
             Iface f=interfaces.get(0);int len=length(u32(body,0,le),"PCAPNG 简单包");if(f.snap>0)len=Math.min(len,f.snap);
             if(len>end-4)throw new FormatException("PCAPNG 简单包长度无效");
             result.warn("简单包块没有时间戳，双向音频对齐仅供参考");result.reliableTimestamps=false;
-            packet(Arrays.copyOfRange(body,4,4+len),f.link,result.lastUs+1);
+            interfaceId=0;packet(Arrays.copyOfRange(body,4,4+len),f.link,result.lastUs+1);
         }
     }
     private void packet(byte[] data, int link, long time) throws IOException {
@@ -365,41 +383,120 @@ public final class CaptureEngine {
         if (version == 4) {
             if (data.length < p+20) return;
             int header = (data[p]&15)*4, total = u16(data,p+2,false);
-            if (header < 20 || total < header || p+total > data.length) { result.warn("IP 包不完整"); return; }
-            if ((u16(data,p+6,false)&0x3fff)!=0) { result.warn("IPv4 分片未重组"); return; }
+            if (header < 20 || total < header || p+header > data.length) { result.warn("IP 包不完整"); return; }
+            int flags=u16(data,p+6,false);
             src = ip(data,p+12,4); dst = ip(data,p+16,4); proto = data[p+9]&255;
-            end = p+total; p += header;
+            end = p+total;
+            if((flags&0x3fff)!=0){
+                fragment(4,src,dst,proto,u16(data,p+4,false),data,link,p+header,end,
+                        (flags&8191)*8,(flags&8192)!=0,time);
+                return;
+            }
+            if(end>data.length){result.warn("IP 包不完整");return;}
+            p += header;
         } else if (version == 6) {
             if (data.length < p+40) return;
             int size = u16(data,p+4,false);
-            if (size == 0 || p+40+size > data.length) { result.warn("IPv6 包不完整或为巨型包"); return; }
+            if (size == 0) { result.warn("IPv6 包不完整或为巨型包"); return; }
             src = ip(data,p+8,16); dst = ip(data,p+24,16); proto = data[p+6]&255;
             end = p+40+size; p += 40;
             int extensions = 0;
             while (proto == 0 || proto == 43 || proto == 60 || proto == 51 || proto == 44) {
-                if (++extensions > 12 || p+2 > end) return;
-                if (proto == 44) { result.warn("IPv6 分片未重组"); return; }
+                if (++extensions > 12 || p+2 > Math.min(end,data.length)) return;
+                if (proto == 44) {
+                    if(p+8>Math.min(end,data.length)){result.warn("IPv6 分片头不完整");return;}
+                    int flags=u16(data,p+2,false);
+                    proto=data[p]&255;
+                    if((flags&0xfff9)==0){p+=8;continue;} // atomic fragment
+                    fragment(6,src,dst,proto,u32(data,p+4,false),data,link,p+8,end,
+                            flags&0xfff8,(flags&1)!=0,time);
+                    return;
+                }
                 int len = proto == 51 ? ((data[p+1]&255)+2)*4 : ((data[p+1]&255)+1)*8;
                 proto = data[p]&255; p += len;
                 if (p > end) return;
             }
         } else return;
+        if(end>data.length){result.warn("IPv6 包不完整或为巨型包");return;}
+        transport(data,link,time,src,dst,proto,p,end,null);
+    }
+    private void fragment(int version,String src,String dst,int proto,long id,byte[] data,int link,
+                          int start,int end,int offset,boolean more,long time)throws IOException{
+        int size=end-start;
+        if(size<=0||offset+size>65535||(more&&size%8!=0)){
+            result.warn("IP 分片长度或偏移无效");return;
+        }
+        IpFragments.Piece piece=new IpFragments.Piece(data,link,start,end,offset,more,result.packets,time);
+        piece.captureBlock=captureBlock;
+        fragments.accept(version,interfaceId,src,dst,proto,id,piece);
+    }
+    private void assembled(IpFragments.Group group)throws IOException{
+        if(!group.complete()){
+            if(packetSink==null){
+                result.warn("IPv"+group.version+" 分片 · "+group.state());
+                if(fragmentNotices++<20){
+                    IpFragments.Piece frame=group.frames.get(0);
+                    result.warn("帧 #"+frame.number+" · "+group.src+" → "+group.dst+" · "+group.identity()+" · "+group.state());
+                }
+            }
+            if(group.conflict||!group.ranges.containsKey(0)||packetSink!=null&&!visiting)return;
+        }
+        byte[] data=group.prefix();
+        int p=0,proto=group.protocol;
+        if(group.version==6){
+            int extensions=0;
+            while(proto==60||proto==51||proto==43){
+                if(++extensions>12||p+2>data.length)return;
+                int size=proto==51?((data[p+1]&255)+2)*4:((data[p+1]&255)+1)*8;
+                proto=data[p]&255;p+=size;
+            }
+        }
+        if(!group.complete()&&proto!=17)return;
+        IpFragments.Piece first=group.ranges.get(0);
+        transport(data,first.link,first.time,group.src,group.dst,proto,p,data.length,group);
+    }
+    private void transport(byte[] data,int link,long time,String src,String dst,int proto,int p,int end,
+                           IpFragments.Group group)throws IOException{
         if (p+8 > end) return;
         int sp = u16(data,p,false), dp = u16(data,p+2,false);
         String source = endpoint(src,sp), destination = endpoint(dst,dp);
+        boolean partial=group!=null&&!group.complete();
         if(packetSink!=null){
             int offset,stop=end;
-            if(proto==17){int len=u16(data,p+4,false);if(len<8||p+len>end)return;offset=p+8;stop=p+len;}
-            else if(proto==6&&p+20<=end){int h=((data[p+12]&255)>>>4)*4;if(h<20||p+h>end)return;offset=p+h;packetSink.tcpHeader(u32(data,p+4,false),data[p+13]&255);}
-            else return;
-            packetSink.accept(data,link,time,source,destination,proto,Arrays.copyOfRange(data,offset,stop));return;
+            if(proto==17){
+                int len=u16(data,p+4,false);
+                if(len<8||!partial&&p+len>end)return;
+                offset=p+8;stop=Math.min(end,p+len);
+            }else if(proto==6&&p+20<=end){
+                int h=((data[p+12]&255)>>>4)*4;if(h<20||p+h>end)return;offset=p+h;
+                packetSink.tcpHeader(u32(data,p+4,false),data[p+13]&255);
+            }else return;
+            byte[] payload=Arrays.copyOfRange(data,offset,stop);
+            if(group!=null&&captureBlock!=null){
+                selectedBlocks=new ArrayList<>();
+                for(IpFragments.Piece part:group.frames)selectedBlocks.add(part.captureBlock);
+            }
+            if(group!=null&&visiting){
+                // Export the original captured frames, including timestamps and IP headers.
+                for(IpFragments.Piece part:group.frames)
+                    packetSink.accept(part.frame,part.link,part.time,source,destination,proto,payload);
+            }else packetSink.accept(group==null?data:group.frames.get(0).frame,link,time,source,destination,proto,payload);
+            return;
         }
         if (proto == 17) {
             int len = u16(data,p+4,false);
-            if (len < 8 || p+len > end) { result.warn("UDP 包不完整"); return; }
-            byte[] payload = Arrays.copyOfRange(data,p+8,p+len);
-            if (looksSip(payload,0)) sip(payload,source,destination,"UDP",time);
-            else rtp(payload,src,sp,dst,dp,time);
+            if (len < 8 || !partial&&p+len > end) { result.warn("UDP 包不完整"); return; }
+            byte[] payload = Arrays.copyOfRange(data,p+8,Math.min(end,p+len));
+            if (looksSip(payload,0)){
+                int before=result.sip.size();
+                if(partial)partialSip(payload,source,destination,time);
+                else sip(payload,source,destination,"UDP",time);
+                if(group!=null)for(int i=before;i<result.sip.size();i++){
+                    SipMessage m=result.sip.get(i);
+                    m.fragmentLabel=group.state();m.fragmentDetail=group.detail(p,len);
+                    m.incomplete=partial;
+                }
+            }else if(!partial)rtp(payload,src,sp,dst,dp,time);
         } else if (proto == 6 && p+20 <= end) {
             int h = ((data[p+12]&255) >>> 4)*4;
             if (h < 20 || p+h > end) return;
@@ -454,6 +551,32 @@ public final class CaptureEngine {
         packet.marker = (b[1]&128)!=0;
         packet.timestamp = u32(b,4,false); packet.timeUs = time;
         packet.payload = Arrays.copyOfRange(b,off,end); stream.packets.add(packet);
+    }
+    private void partialSip(byte[] bytes,String src,String dst,long time)throws IOException{
+        String raw=new String(bytes,StandardCharsets.UTF_8);
+        int last=raw.lastIndexOf('\n');
+        if(last<0)return;
+        String[] lines=raw.substring(0,last+1).replaceAll("\\r?\\n[ \\t]+"," ").split("\\r?\\n");
+        if(lines.length==0)return;
+        SipMessage m=new SipMessage();
+        m.timeUs=time;m.src=src;m.dst=dst;m.transport="UDP";m.firstLine=lines[0];m.raw=raw;m.body="";
+        for(int i=1;i<lines.length&&!lines[i].isEmpty();i++){
+            int colon=lines[i].indexOf(':');if(colon<=0)continue;
+            String name=lines[i].substring(0,colon).toLowerCase(Locale.ROOT).trim();
+            if(name.equals("i"))name="call-id";
+            if(name.equals("f"))name="from";
+            if(name.equals("t"))name="to";
+            m.headers.put(name,lines[i].substring(colon+1).trim());
+        }
+        m.callId=m.headers.getOrDefault("call-id","");m.cseq=m.headers.getOrDefault("cseq","");
+        m.from=m.headers.getOrDefault("from","");m.to=m.headers.getOrDefault("to","");
+        if(m.callId.isEmpty())result.warn("分片 SIP 未见完整 Call-ID，请在全部信令中查看");
+        if(result.mediaStore!=null){
+            result.mediaStore.sipMemoryBytes+=bytes.length;
+            if(result.mediaStore.sipMemoryBytes>SIP_MEMORY)m.spill(result.mediaStore,bytes,0,bytes.length,bytes.length,0);
+        }
+        if(result.sip.size()>=(result.mediaStore==null?30000:MAX_DESKTOP_SIP))throw new IOException("SIP 消息过多，请缩小抓包范围");
+        result.sip.add(m);
     }
     private void sip(byte[] data, String src, String dst, String transport, long time) throws IOException {
         sip(data,src,dst,transport,time,null);
@@ -552,6 +675,7 @@ public final class CaptureEngine {
         try{int body=Integer.parseInt(h.getOrDefault("content-length","0"));return body>=0&&body<=4*1024*1024&&end+delimiter+body<=input.length()-at;}catch(NumberFormatException e){return false;}
     }
     private void finish(Progress progress,boolean deferMedia) throws IOException {
+        fragments.finish();
         List<SignalingTransport.Data> signals=new ArrayList<>();int direction=0;
         for (TcpFlow f : tcp) {
             if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("导入已取消");
@@ -594,7 +718,7 @@ public final class CaptureEngine {
             if(!call.inviteIdentity&&m.firstLine.startsWith("INVITE ")){call.inviteIdentity=true;call.from=m.from;call.to=m.to;String[] words=m.firstLine.split(" +");if(words.length>1)call.requestTarget=words[1];}
             if (m.firstLine.startsWith("SIP/2.0") && m.cseq.toUpperCase(Locale.ROOT).endsWith("INVITE")) call.status=m.firstLine;
             if (m.firstLine.startsWith("BYE ") || m.firstLine.startsWith("CANCEL ")) call.endUs=Math.min(call.endUs,m.timeUs+2000000);
-            if (m.headers.getOrDefault("content-type","").toLowerCase(Locale.ROOT).contains("application/sdp")) sdp(m);
+            if (!m.incomplete&&m.headers.getOrDefault("content-type","").toLowerCase(Locale.ROOT).contains("application/sdp")) sdp(m);
         }
         for(Media endpoint:media)if(!endpoint.ip.isEmpty()&&calls.containsKey(endpoint.callId))calls.get(endpoint.callId).mediaIps.add(endpoint.ip);
         for (RtpStream stream : candidates.values()) {
