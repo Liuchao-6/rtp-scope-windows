@@ -72,6 +72,7 @@ public final class CaptureEngine {
     }
     public static final class RtpPacket {
         public long timeUs, timestamp;
+        public int frameNumber;
         public int sequence;
         public boolean marker;
         public long extendedSequence;
@@ -88,14 +89,15 @@ public final class CaptureEngine {
         public boolean encrypted, clockKnown;
         public transient List<RtpPacket> packets = new ArrayList<>();
         private void writeObject(ObjectOutputStream out)throws IOException{
-            out.defaultWriteObject();out.writeInt(packets.size());for(RtpPacket p:packets){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("导入已取消");out.writeLong(p.timeUs);out.writeLong(p.timestamp);out.writeInt(p.sequence);out.writeBoolean(p.marker);byte[] data=p.payload();out.writeInt(data.length);out.write(data);}
+            out.defaultWriteObject();out.writeInt(packets.size());for(RtpPacket p:packets){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("导入已取消");out.writeLong(p.timeUs);out.writeLong(p.timestamp);out.writeInt(p.sequence);out.writeBoolean(p.marker);out.writeInt(p.frameNumber);byte[] data=p.payload();out.writeInt(data.length);out.write(data);}
         }
         private void readObject(ObjectInputStream in)throws IOException,ClassNotFoundException{
             in.defaultReadObject();int count=in.readInt();if(count<0||count>20000000)throw new IOException("索引包数无效");PacketStore store=AnalysisCache.restoring.get();if(store==null)throw new IOException("缺少索引媒体存储");PacketStore.Packets restored=new PacketStore.Packets(store);packets=restored;
-            for(int n=0;n<count;n++){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("导入已取消");long time=in.readLong(),stamp=in.readLong();int seq=in.readInt();boolean marker=in.readBoolean();int len=in.readInt();if(len<0||len>16*1024*1024)throw new IOException("索引负载无效");byte[] b=new byte[len];in.readFully(b);restored.append(store.append(time,stamp,seq,marker,b,0,len),time);}
+            for(int n=0;n<count;n++){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("导入已取消");long time=in.readLong(),stamp=in.readLong();int seq=in.readInt();boolean marker=in.readBoolean();int number=in.readInt();int len=in.readInt();if(len<0||len>16*1024*1024)throw new IOException("索引负载无效");byte[] b=new byte[len];in.readFully(b);restored.append(store.append(time,stamp,seq,marker,b,0,len,number),time);}
         }
         public final List<DtmfParser.Event> events = new ArrayList<>();
         public QualityAnalyzer.Report quality;
+        public RtpDiagnostics.Summary timing;
         public boolean playable() { return !encrypted && (CodecSupport.available(this)||(clock==48000&&codec.equals("OPUS"))||(clock == 8000 && (codec.equals("PCMA") || codec.equals("PCMU") || codec.equals("G729") || codec.equals("G729A") || codec.equals("G722")))); }
         public boolean isDtmf() { return codec.equals("TELEPHONE-EVENT") || codec.equals("RTPEVENT") || codec.equals("RTP-EVENT"); }
         public String transportKey() { return src+">"+dst+"/"+ssrc; }
@@ -496,7 +498,7 @@ public final class CaptureEngine {
                     m.fragmentLabel=group.state();m.fragmentDetail=group.detail(p,len);
                     m.incomplete=partial;
                 }
-            }else if(!partial)rtp(payload,src,sp,dst,dp,time);
+            }else if(!partial)rtp(payload,src,sp,dst,dp,time,(int)(group==null?result.packets:group.ranges.get(0).number));
         } else if (proto == 6 && p+20 <= end) {
             int h = ((data[p+12]&255) >>> 4)*4;
             if (h < 20 || p+h > end) return;
@@ -518,7 +520,7 @@ public final class CaptureEngine {
             }
         }
     }
-    private void rtp(byte[] b, String src, int sp, String dst, int dp, long time) throws IOException {
+    private void rtp(byte[] b, String src, int sp, String dst, int dp, long time,int frameNumber) throws IOException {
         if (b.length < 13 || (b[0]&0xc0)!=0x80 || ((b[1]&255)>=200 && (b[1]&255)<=211)) return;
         int off = 12+(b[0]&15)*4, end = b.length;
         if (off > end) return;
@@ -546,9 +548,9 @@ public final class CaptureEngine {
         }
         mediaBytes += end-off;
         if (result.mediaStore==null&&mediaBytes > MAX_MEDIA) throw new IOException("媒体数据超过 64 MB，请先拆分通话");
-        if(result.mediaStore!=null){((PacketStore.Packets)stream.packets).append(result.mediaStore.append(time,u32(b,4,false),u16(b,2,false),(b[1]&128)!=0,b,off,end),time);return;}
+        if(result.mediaStore!=null){((PacketStore.Packets)stream.packets).append(result.mediaStore.append(time,u32(b,4,false),u16(b,2,false),(b[1]&128)!=0,b,off,end,frameNumber),time);return;}
         RtpPacket packet = new RtpPacket(); packet.sequence = u16(b,2,false);
-        packet.marker = (b[1]&128)!=0;
+        packet.marker = (b[1]&128)!=0;packet.frameNumber=frameNumber;
         packet.timestamp = u32(b,4,false); packet.timeUs = time;
         packet.payload = Arrays.copyOfRange(b,off,end); stream.packets.add(packet);
     }

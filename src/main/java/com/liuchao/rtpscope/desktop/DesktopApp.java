@@ -17,7 +17,7 @@ import com.liuchao.rtpscope.core.CaptureEngine.*;
 
 /** Windows desktop shell. Parsing/decoding/file operations run outside the Swing event thread. */
 public final class DesktopApp extends JPanel {
-    public static final String VERSION="0.10.5";
+    public static final String VERSION="0.11.1";
     private final UpdateManager updates=new UpdateManager(this);
     public final DesktopModel model=new DesktopModel();
     public final FlowPanel flow=new FlowPanel();
@@ -132,7 +132,15 @@ public final class DesktopApp extends JPanel {
         compactClock.setText(clock.getText());compactToggle.setText(player.playing()?"暂停":"播放");
     }
     private JPanel mediaTab() {
-        JPanel pane=new JPanel(new BorderLayout(0,Ui.u(7)));JPanel buttons=new JPanel(new FlowLayout(FlowLayout.LEFT,Ui.u(6),0));JButton play=Ui.button("播放此流",true),graph=Ui.button("波形 / 质量",false),duplex=Ui.button("播放当前通话双向",false);buttons.add(play);buttons.add(graph);buttons.add(duplex);JButton text=Ui.button("转写当前通话",false);buttons.add(text);mediaActions.addAll(Arrays.asList(play,graph,duplex,text));callMediaActions.addAll(Arrays.asList(duplex,text));text.addActionListener(e->{if(model.callId.isEmpty()){status("请先选择一通电话");return;}List<RtpStream> audio=new ArrayList<>();for(RtpStream stream:model.analysis.streams)if(stream.callId.equals(model.callId)&&stream.playable())audio.add(stream);renderAudio(audio,false,()->{if(transcriptHandler!=null)transcriptHandler.accept(waveform.preview());});});pane.add(buttons,BorderLayout.NORTH);pane.add(Ui.scroll(rtpTable),BorderLayout.CENTER);
+        JPanel pane=new JPanel(new BorderLayout(0,Ui.u(7)));JPanel buttons=new JPanel(new FlowLayout(FlowLayout.LEFT,Ui.u(6),0));JButton play=Ui.button("播放此流",true),graph=Ui.button("波形 / 质量",false),duplex=Ui.button("播放当前通话双向",false);buttons.add(play);
+        JButton inspect=Ui.button("媒体诊断",false);inspect.setName("inspectRtp");
+        inspect.addActionListener(e->inspectMedia());buttons.add(inspect);mediaActions.add(inspect);
+        buttons.add(graph);buttons.add(duplex);JButton text=Ui.button("转写当前通话",false);buttons.add(text);mediaActions.addAll(Arrays.asList(play,graph,duplex,text));callMediaActions.addAll(Arrays.asList(duplex,text));text.addActionListener(e->{if(model.callId.isEmpty()){status("请先选择一通电话");return;}List<RtpStream> audio=new ArrayList<>();for(RtpStream stream:model.analysis.streams)if(stream.callId.equals(model.callId)&&stream.playable())audio.add(stream);renderAudio(audio,false,()->{if(transcriptHandler!=null)transcriptHandler.accept(waveform.preview());});});JScrollPane actionScroll=new JScrollPane(buttons,JScrollPane.VERTICAL_SCROLLBAR_NEVER,JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        actionScroll.setBorder(null);
+        actionScroll.setPreferredSize(new Dimension(Ui.u(280),buttons.getPreferredSize().height+Ui.u(14)));
+        actionScroll.getHorizontalScrollBar().setUnitIncrement(Ui.u(25));
+        pane.add(actionScroll,BorderLayout.NORTH);
+        rtpTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);pane.add(Ui.scroll(rtpTable),BorderLayout.CENTER);
         play.addActionListener(e->{RtpStream s=selectedStream();if(s!=null)renderAudio(Collections.singletonList(s),true,null);});graph.addActionListener(e->{RtpStream s=selectedStream();if(s!=null){if(s.playable())renderAudio(Collections.singletonList(s),false,null);else showQuality(s);}});
         duplex.addActionListener(e->{if(model.callId.isEmpty()){status("请先在左侧选择一个通话");return;}List<RtpStream> supported=new ArrayList<>();if(model.analysis!=null)for(RtpStream s:model.analysis.streams)if(s.callId.equals(model.callId)&&s.playable())supported.add(s);renderAudio(supported,true,null);});return pane;
     }
@@ -159,9 +167,12 @@ public final class DesktopApp extends JPanel {
         Call activeCall=callList.getSelectedValue();filter.setText(model.callId.isEmpty()?"全部通话":"当前通话："+(activeCall!=null&&activeCall.id.equals(model.callId)?CallSearch.participants(activeCall)+" · ":"")+model.callId);
         if(tabs.getSelectedIndex()==4)callTools.refresh();flow.setData(model.flow(),refreshingMedia);messages=model.messages();streams=model.streams();events=model.events();
         sipTable.setModel(new AbstractTableModel(){String[] names={"时间","请求 / 响应","源 IP:端口","目的 IP:端口","CSeq","传输"};public int getRowCount(){return messages.size();}public int getColumnCount(){return names.length;}public String getColumnName(int c){return names[c];}public Object getValueAt(int r,int c){SipMessage m=messages.get(r);return new Object[]{Ui.stamp(m.timeUs),m.displayLine(),m.src,m.dst,m.cseq,m.transport}[c];}});
-        rtpTable.setModel(new AbstractTableModel(){String[] names={"选中","编码","源 IP:端口","目的 IP:端口","PT","SSRC","包数","缺包","延迟突增"};public int getRowCount(){return streams.size();}public int getColumnCount(){return names.length;}public String getColumnName(int c){return names[c];}public Class<?> getColumnClass(int c){return c==0?Boolean.class:c>=7&&mediaPending?String.class:c>=4&&c!=5?Long.class:String.class;}public boolean isCellEditable(int r,int c){return c==0&&streams.get(r).playable();}public void setValueAt(Object v,int r,int c){if(Boolean.TRUE.equals(v))model.selected.add(streams.get(r));else model.selected.remove(streams.get(r));fireTableCellUpdated(r,c);}public Object getValueAt(int r,int c){RtpStream s=streams.get(r);return new Object[]{model.selected.contains(s),s.encrypted?"SRTP / "+s.codec:s.codec,s.src,s.dst,(long)s.pt,String.format(Locale.ROOT,"%08X",s.ssrc),(long)s.packets.size(),mediaPending?"待分析":s.lost,mediaPending?"待分析":s.quality==null?0L:s.quality.delaySpikes()}[c];}});
+        rtpTable.setModel(new AbstractTableModel(){String[] names={"选中","编码","源 IP:端口","目的 IP:端口","PT","SSRC","包数","缺包","延迟突增","时钟异常","M"};public int getRowCount(){return streams.size();}public int getColumnCount(){return names.length;}public String getColumnName(int c){return names[c];}public Class<?> getColumnClass(int c){return c==0?Boolean.class:c>=7&&mediaPending?String.class:c>=4&&c!=5?Long.class:String.class;}public boolean isCellEditable(int r,int c){return c==0&&streams.get(r).playable();}public void setValueAt(Object v,int r,int c){if(Boolean.TRUE.equals(v))model.selected.add(streams.get(r));else model.selected.remove(streams.get(r));fireTableCellUpdated(r,c);}public Object getValueAt(int r,int c){RtpStream s=streams.get(r);return new Object[]{model.selected.contains(s),s.encrypted?"SRTP / "+s.codec:s.codec,s.src,s.dst,(long)s.pt,String.format(Locale.ROOT,"%08X",s.ssrc),(long)s.packets.size(),mediaPending?"待分析":s.lost,mediaPending?"待分析":s.quality==null?0L:s.quality.delaySpikes(),mediaPending?"待分析":s.timing==null?null:(long)s.timing.anomalies(),mediaPending?"待分析":s.timing==null?null:(long)s.timing.markers}[c];}});
         eventTable.setModel(new AbstractTableModel(){String[] names={"按键","类型","首包时间","持续时间","源 IP:端口","目的 IP:端口","状态"};public int getRowCount(){return events.size();}public int getColumnCount(){return names.length;}public String getColumnName(int c){return names[c];}public Object getValueAt(int r,int c){DtmfParser.Event e=events.get(r);return new Object[]{e.key,e.typeLabel(),Ui.stamp(e.firstSeenUs),e.durationText(),e.src,e.dst,e.stateText()}[c];}});
         sipTable.getColumnModel().getColumn(1).setPreferredWidth(Ui.u(240));rtpTable.getColumnModel().getColumn(0).setMaxWidth(Ui.u(48));
+        int[] mediaWidths={48,78,163,163,44,96,65,58,78,78,48};
+        for(int c=0;c<mediaWidths.length;c++)rtpTable.getColumnModel().getColumn(c).setPreferredWidth(Ui.u(mediaWidths[c]));
+        rtpTable.moveColumn(9,2);rtpTable.moveColumn(10,3);
         tabs.setTitleAt(0,"流序图 "+flow.data().entries.size());tabs.setTitleAt(1,"SIP "+messages.size());tabs.setTitleAt(2,"RTP "+streams.size());tabs.setTitleAt(3,"按键 "+events.size()+(mediaPending?" · 音内待分析":""));warnings.setEnabled(model.analysis!=null&&!model.analysis.warnings.isEmpty());if(tabs.getSelectedIndex()==4)callTools.refresh();updateButtons();
     }
     public void setSearch(String query){searchTimer.stop();search.setText(query);searchTimer.stop();model.query=query;refreshViews();}
@@ -213,6 +224,7 @@ public final class DesktopApp extends JPanel {
     private void showEvent(DtmfParser.Event e){showDetails(true);detailTabs.setSelectedIndex(0);detail.showText("按键 "+e.key+" · "+e.typeLabel(),e.src+" → "+e.dst+"\nCall-ID："+e.callId,"首包："+Ui.stamp(e.firstSeenUs)+"\n末包："+Ui.stamp(e.lastSeenUs)+"\n"+e.detailText());}
     private void showQuality(RtpStream s) {
         inspectedStream=s;QualityAnalyzer.Report q=mediaPending?null:s.quality;StringBuilder text=new StringBuilder("编码："+s.codec+"\nPT："+s.pt+"\nSSRC："+String.format(Locale.ROOT,"%08X",s.ssrc)+"\n包数："+s.packets.size()+"\n");
+        if(s.timing!=null&&!mediaPending)text.append("\n").append(s.timing.evidence()).append("\n点「媒体诊断」查看逐包时钟、音量和多点对照。\n");
         if(q!=null)text.append(String.format(Locale.ROOT,"\n同方向 / 同 SSRC，全部 PT %s\n唯一 %d，缺少 %d（%.2f%%）\n重复 %d，乱序 %d，序号跳变 %d\n到达延迟突增 %d 次（阈值 80 ms）\n最大抖动 %.2f ms\n最大到包间隔 %.2f ms\n可靠抓包时间：%s\n",q.payloadTypes,q.unique,q.lost,q.lossPercent(),q.duplicates,q.reordered,q.resets,q.delaySpikes(),q.maxJitterMs,q.maxArrivalGapMs,q.reliableTimestamps?"是":"否"));
         if(mediaPending)text.append("\n媒体质量待分析；尚不能判断缺包、延迟或卡顿。\n重新导入可恢复已停止的分析。\n");
         text.append("\n").append(s.note).append("\n\n序号缺口只能说明抓包中缺包，不能直接区分网络丢包和抓包遗漏。\n到达延迟表示卡顿风险，实际听感取决于终端抖动缓冲。正常 DTX 间歇不按卡顿处理。\n\n在「质量时间点」中双击一行，可生成波形并定位音频。\n");
@@ -380,12 +392,50 @@ public final class DesktopApp extends JPanel {
             finally{mediaTask=null;updateButtons();updateSummary();}
         }
     }
+    private void inspectMedia(){
+        if(busy||mediaPending)return;
+        RtpStream s=selectedStream();
+        if(s==null||!s.playable()){status("请先在 RTP 列表中选择一条可解码的音频流");return;}
+        Analysis a=model.analysis;player.pause();setBusy(true,"正在分析媒体时钟、静音和按键…");
+        new SwingWorker<RtpDiagnostics,Void>(){
+            ClockPlot plot;
+            protected RtpDiagnostics doInBackground()throws Exception{
+                RtpDiagnostics d=RtpDiagnostics.inspect(s,a);plot=new ClockPlot(d);return d;
+            }
+            protected void done(){
+                if(closed)return;
+                setBusy(false,"");
+                File source=captureFiles.current()==null?null:captureFiles.current().source;
+                List<File> others=new ArrayList<>();
+                for(int i=0;i<captureFiles.size();i++){
+                    File file=captureFiles.get(i).source;
+                    if(file!=null&&!file.equals(source))others.add(file);
+                }
+                try{new MediaInspector(DesktopApp.this,get(),plot,(index,mode,loop)->{
+                    renderAudio(Collections.singletonList(s),loop,null,index,mode);
+                },tlsKeys,rsaKeys,source,others).setVisible(true);}catch(Exception e){error(e);}
+            }
+        }.execute();
+    }
     private void renderAudio(List<RtpStream> input,boolean autoplay,Runnable after) {
+        renderAudio(input,autoplay,after,-1,0);
+    }
+    private void renderAudio(List<RtpStream> input,boolean autoplay,Runnable after,int focus,int mode) {
         if(busy)return;if(mediaPending){status("媒体尚未分析完成，请等待后台任务；已停止时可重新导入");return;}if(input.isEmpty()){status("没有可播放的媒体流");return;}
         DesktopModel selection=new DesktopModel();selection.selected.addAll(input);try{selection.playbackSelection();}catch(IllegalArgumentException e){error(e);return;}
         List<RtpStream> chosen=new ArrayList<>(input);setPlayerExpanded(true);setBusy(true,"正在还原音频和波形…");player.pause();
-        new SwingWorker<AudioPreview,Void>(){File target;protected AudioPreview doInBackground() throws Exception {target=File.createTempFile("chaoge-huatan-windows-",".wav");try{return AudioPreview.render(chosen,model.analysis.events,target);}catch(Exception e){target.delete();throw e;}}
-            protected void done(){if(closed){if(target!=null)target.delete();return;}setBusy(false,"");try{AudioPreview result=get();discardAudio();currentWav=target;audioStreams=chosen;waveform.setPreview(result);keySummary.setText(result.keySummary());pendingSeek=0;audioTitle.setText(result.tracks.size()==1?chosen.get(0).codec+" · "+chosen.get(0).src+" → "+chosen.get(0).dst:"双向播放 · "+result.tracks.size()+" 路独立波形");showQuality(chosen.get(0));status("音频已就绪 · 点击按键标签看详情，点击波形定位");updateButtons();revalidate();if(after!=null)after.run();if(autoplay)togglePlayback();}catch(Exception e){error(e);}}}.execute();
+        new SwingWorker<AudioPreview,Void>(){File target;RtpTimeline timeline;long selectedMs;protected AudioPreview doInBackground() throws Exception {target=File.createTempFile("chaoge-huatan-windows-",".wav");try{
+                if(focus>=0){timeline=RtpTimeline.preview(chosen.get(0),mode);selectedMs=Math.round(timeline.packetMs(focus));}
+                return AudioPreview.render(chosen,model.analysis.events,target,timeline);}catch(Exception e){target.delete();throw e;}}
+            protected void done(){if(closed){if(target!=null)target.delete();return;}setBusy(false,"");try{AudioPreview result=get();discardAudio();currentWav=target;audioStreams=chosen;waveform.setPreview(result);keySummary.setText(result.keySummary());pendingSeek=0;audioTitle.setText(result.tracks.size()==1?chosen.get(0).codec+" · "+chosen.get(0).src+" → "+chosen.get(0).dst:"双向播放 · "+result.tracks.size()+" 路独立波形");showQuality(chosen.get(0));status("音频已就绪 · 点击按键标签看详情，点击波形定位");updateButtons();revalidate();if(focus>=0){
+                    String label=RtpTimeline.MODES[mode]+(mode>=4?" · 模拟晚包 "+timeline.late:"");
+                    audioTitle.setText(label+" · "+chosen.get(0).codec);
+                    seekTo(selectedMs);waveform.zoomBy(Math.max(1,duration()/6000.));
+                    waveform.panTo(selectedMs-waveform.viewport().spanMs()/2);
+                    if(autoplay){loopA=Math.max(0,selectedMs-2000);loopB=Math.min(duration(),selectedMs+2000);seekTo(loopA);}
+                    status(label+" · 紫色：时钟 / 序号异常，蓝色：Marker"+(autoplay?" · 截取音频可保存循环片段":""));
+                }
+                if(after!=null)after.run();if(autoplay)togglePlayback();}catch(Exception e){error(e);}}}.execute();
     }
     private void togglePlayback() {
         if(busy||currentWav==null)return;if(player.ready()){if(player.playing())player.pause();else player.play();return;}
@@ -450,7 +500,8 @@ public final class DesktopApp extends JPanel {
         if(args.length>=2&&args[0].equals("--diagnostics")){diagnostics(new File(args[1]));return;}
         Thread.setDefaultUncaughtExceptionHandler((thread,error)->{error.printStackTrace();SwingUtilities.invokeLater(()->JOptionPane.showMessageDialog(null,Ui.error(error),"超哥话探",JOptionPane.ERROR_MESSAGE));});
         SwingUtilities.invokeLater(()->{Ui.setup();DesktopApp app=new DesktopApp();JFrame frame=new JFrame("超哥话探 · SIP · RTP 通话分析");frame.setIconImages(Ui.icons());Workbench workbench=new Workbench(app);frame.setContentPane(workbench);Ui.fitWindow(frame,1450,920,1040,700);frame.setLocationRelativeTo(null);
-            new TrayManager(frame,workbench::confirmExit,()->{try{workbench.close();}finally{app.shutdown();}},workbench::capturing,workbench::stopCapture);
+            TrayManager tray=new TrayManager(frame,()->app.updates.beforeExit()&&workbench.confirmExit(),()->{try{workbench.close();}finally{app.shutdown();}},workbench::capturing,workbench::stopCapture);
+            app.updates.lifecycle(()->app.busy||app.mediaPending||workbench.updateBlocked(),tray::exit);
             frame.setVisible(true);app.updates.start();if(args.length>0){List<File> files=new ArrayList<>();for(String arg:args)files.add(new File(arg));app.loadFiles(files);}});
     }
     public static void diagnostics(File output) throws Exception {

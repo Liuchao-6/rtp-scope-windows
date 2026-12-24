@@ -83,6 +83,7 @@ final class CapturePanel extends JPanel implements AutoCloseable {
         new SwingWorker<CaptureBackend.Session,Void>(){protected CaptureBackend.Session doInBackground()throws Exception{return CaptureBackend.startTask(lastAdapters,lastFilter,output,lastMode,lastChunk,lastBudget,lastDuration,elevated);}protected void done(){launching=false;try{session=get();if(closed)session.stop();else {timer.start();pages.setSelectedIndex(0);}}catch(Exception e){phase.setText("未开始抓包");showError(e);}controls();}}.execute();
     }catch(Exception e){showError(e);}}
     boolean running(){return launching||session!=null;}
+    boolean updateBlocked(){return running()||operation||stopping;}
     void stop(){if(session==null||stopping)return;stopping=true;phase.setText("正在停止并保存…");controls();CaptureBackend.Session active=session;new SwingWorker<Void,Void>(){protected Void doInBackground()throws Exception{active.stop();return null;}protected void done(){try{get();}catch(Exception e){stopping=false;showError(e);controls();}}}.execute();}
     private static final class Update {CaptureBackend.Snapshot snapshot;CaptureTask task;LiveCaptureIndex.View view;long pending;boolean caught;}
     private void poll(){if(session==null){pollHistory();return;}if(polling||operation||closed)return;polling=true;CaptureBackend.Session active=session;

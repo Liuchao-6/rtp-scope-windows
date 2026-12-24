@@ -37,6 +37,10 @@ public final class AudioRenderer {
         return (u&128)!=0?0x84-t:t-0x84;
     }
     public static void render(List<RtpStream> streams,File target) throws IOException {
+        render(streams,target,null);
+    }
+    public static void render(List<RtpStream> streams,File target,RtpTimeline override) throws IOException {
+        if(override!=null&&streams.size()!=1)throw new IOException("对照试听仅支持单路");
         if (streams.isEmpty() || streams.size()>8) throw new IOException("请选择 1 至 8 条可解码的媒体流");
         int outputRate=RATE;for(RtpStream s:streams){if(s.codec.equals("G722")||s.codec.equals("AMR-WB"))outputRate=Math.max(outputRate,16000);if(s.codec.equals("OPUS"))outputRate=48000;}
         long origin=Long.MAX_VALUE;
@@ -48,7 +52,7 @@ public final class AudioRenderer {
         long total=0;
         List<RtpTimeline> timelines=new ArrayList<>();List<Long> offsets=new ArrayList<>();
         for (RtpStream s:streams) {
-            RtpTimeline timeline=RtpTimeline.of(s);timelines.add(timeline);
+            RtpTimeline timeline=override!=null?override:RtpTimeline.of(s);timelines.add(timeline);
             long offset=Math.round((s.firstUs()-origin)*outputRate/1000000.0);offsets.add(offset);
             long end=offset+Math.round(timeline.samples*(double)outputRate/s.clock);
             if(offset<0||end>MAX_SAMPLES*outputRate/RATE)throw new IOException("音频时间轴超过 60 分钟");
@@ -58,7 +62,7 @@ public final class AudioRenderer {
             out.setLength(0); header(out,total,outputRate); out.setLength(44+total*2);
             for (int index=0;index<streams.size();index++) {
                 RtpStream stream=streams.get(index);
-                try(MediaDecoder decoder=new MediaDecoder(stream,outputRate)){
+                try(MediaDecoder decoder=new MediaDecoder(stream,outputRate,timelines.get(index))){
                 Set<String> seen=new HashSet<>();long previousEnd=-1;
                 for (RtpTimeline.Frame frame:timelines.get(index).frames) {
                     if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("音频任务已取消");

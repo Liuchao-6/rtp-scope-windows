@@ -17,6 +17,9 @@ public final class WaveformData {
     }
     public double durationMs(){return samples*1000.0/rate;}
     public static WaveformData load(File wav,List<RtpStream> streams) throws IOException {
+        return load(wav,streams,null);
+    }
+    public static WaveformData load(File wav,List<RtpStream> streams,RtpTimeline override) throws IOException {
         WaveformData data=new WaveformData();
         try(RandomAccessFile in=new RandomAccessFile(wav,"r")) {
             byte[] h=new byte[44];in.readFully(h);
@@ -40,10 +43,18 @@ public final class WaveformData {
         long origin=Long.MAX_VALUE;for(RtpStream s:streams)origin=Math.min(origin,s.firstUs());
         Set<QualityAnalyzer.Report> reports=Collections.newSetFromMap(new IdentityHashMap<QualityAnalyzer.Report,Boolean>());
         for(RtpStream stream:streams) {
-            RtpTimeline timeline=RtpTimeline.of(stream);
+            RtpTimeline timeline=override==null?RtpTimeline.of(stream):override;
+            if(stream.timing!=null)for(RtpDiagnostics.Point p:stream.timing.points){
+                if(data.markers.size()>=1536)break;
+                Marker m=new Marker();m.kind=p.alarm?"TIMESTAMP":"MARKER";m.label=p.label;
+                m.startMs=m.endMs=(stream.firstUs()-origin)/1000.0+timeline.packetMs(p.index);
+                data.add(m);
+            }
             if(stream.quality!=null&&reports.add(stream.quality))for(QualityAnalyzer.Issue issue:stream.quality.issues) {
                 Marker m=new Marker();m.kind=issue.kind;m.label=issue.description;
-                if(issue.clock==stream.clock) {
+                if(timeline.mode!=0){
+                    m.startMs=timeline.atArrival(issue.timeUs);m.endMs=timeline.atArrival(issue.endUs);
+                }else if(issue.clock==stream.clock) {
                     m.startMs=(stream.firstUs()-origin)/1000.0+timeline.milliseconds(issue.startTimestamp,issue.timeUs);
                     m.endMs=(stream.firstUs()-origin)/1000.0+timeline.milliseconds(issue.endTimestamp,issue.endUs);
                 } else {m.startMs=(issue.timeUs-origin)/1000.0;m.endMs=(issue.endUs-origin)/1000.0;}
@@ -53,9 +64,12 @@ public final class WaveformData {
         return data;
     }
     public void addEvents(List<DtmfParser.Event> events,List<RtpStream> streams) {
+        addEvents(events,streams,null);
+    }
+    public void addEvents(List<DtmfParser.Event> events,List<RtpStream> streams,RtpTimeline override){
         if(streams.isEmpty())return;
         long origin=Long.MAX_VALUE;for(RtpStream s:streams)origin=Math.min(origin,s.firstUs());
-        Map<RtpStream,RtpTimeline> bases=new IdentityHashMap<>();for(RtpStream s:streams)bases.put(s,RtpTimeline.of(s));
+        Map<RtpStream,RtpTimeline> bases=new IdentityHashMap<>();for(RtpStream s:streams)bases.put(s,override==null?RtpTimeline.of(s):override);
         for(DtmfParser.Event event:events)for(RtpStream s:streams) {
             if(!DtmfParser.matches(event,s))continue;
             Marker m=new Marker();m.kind="DTMF";m.label=event.key;m.event=event;

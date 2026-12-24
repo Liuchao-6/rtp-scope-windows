@@ -28,7 +28,10 @@ public final class AudioPreview implements Closeable {
     public final List<Key> keys=new ArrayList<>();
     private AudioPreview(WaveformData mixed){this.mixed=mixed;}
     public static AudioPreview render(List<RtpStream> streams,List<DtmfParser.Event> events,File output)throws IOException {
-        AudioRenderer.render(streams,output);WaveformData mixed=WaveformData.load(output,streams);mixed.addEvents(events,streams);
+        return render(streams,events,output,null);
+    }
+    public static AudioPreview render(List<RtpStream> streams,List<DtmfParser.Event> events,File output,RtpTimeline timeline)throws IOException {
+        AudioRenderer.render(streams,output,timeline);WaveformData mixed=WaveformData.load(output,streams,timeline);mixed.addEvents(events,streams,timeline);
         AudioPreview preview=new AudioPreview(mixed);Map<String,List<RtpStream>> directions=new LinkedHashMap<>();long origin=Long.MAX_VALUE;
         for(RtpStream s:streams){origin=Math.min(origin,s.firstUs());directions.computeIfAbsent(s.src+" → "+s.dst,k->new ArrayList<>()).add(s);}
         try{for(Map.Entry<String,List<RtpStream>> direction:directions.entrySet()) {
@@ -37,7 +40,7 @@ public final class AudioPreview implements Closeable {
             WaveformData wave;File trackFile=output;
             if(directions.size()==1)wave=mixed;
             else {File solo=File.createTempFile("chaoge-huatan-direction-",".wav",output.getAbsoluteFile().getParentFile());try{AudioRenderer.render(group,solo);wave=WaveformData.load(solo,group);wave.addEvents(events,group);trackFile=solo;}catch(IOException|RuntimeException e){solo.delete();throw e;}}
-            Map<RtpStream,RtpTimeline> bases=new IdentityHashMap<>();for(RtpStream s:group)bases.put(s,RtpTimeline.of(s));
+            Map<RtpStream,RtpTimeline> bases=new IdentityHashMap<>();for(RtpStream s:group)bases.put(s,timeline==null?RtpTimeline.of(s):timeline);
             int track=preview.tracks.size();Track added=new Track(direction.getKey()+" · "+String.join(" / ",codecs),wave,(groupOrigin-origin)/1000.0);added.audio=trackFile;preview.tracks.add(added);
             for(DtmfParser.Event event:events)for(RtpStream s:group) {
                 if(!DtmfParser.matches(event,s))continue;

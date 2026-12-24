@@ -28,7 +28,7 @@ public final class DeferredCapture {
     public void apply(Analysis complete){
         if(applied)return;
         if(complete.streams.size()!=signaling.streams.size())throw new IllegalArgumentException("媒体结果与抓包不匹配");
-        for(int n=0;n<signaling.streams.size();n++){RtpStream target=signaling.streams.get(n),source=complete.streams.get(n);target.quality=source.quality;target.lost=source.lost;target.duplicates=source.duplicates;target.events.clear();target.events.addAll(source.events);}
+        for(int n=0;n<signaling.streams.size();n++){RtpStream target=signaling.streams.get(n),source=complete.streams.get(n);target.quality=source.quality;target.timing=source.timing;target.lost=source.lost;target.duplicates=source.duplicates;target.events.clear();target.events.addAll(source.events);}
         signaling.events.clear();signaling.events.addAll(complete.events);
         for(Map.Entry<String,Integer> warning:complete.warnings.entrySet()){int extra=warning.getValue()-initialWarnings.getOrDefault(warning.getKey(),0);if(extra>0)signaling.warnings.put(warning.getKey(),signaling.warnings.getOrDefault(warning.getKey(),0)+extra);}
         applied=true;

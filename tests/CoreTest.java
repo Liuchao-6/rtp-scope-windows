@@ -15,6 +15,7 @@ public final class CoreTest {
     private static int sample(byte[] pcm,int offset){return (short)((pcm[offset]&255)|((pcm[offset+1]&255)<<8));}
     public static void main(String[] args) throws Exception {
         fixtures=new File(args[0]);output=new File(args[1]);
+        MediaTimingTest.run(fixtures,output);
         for(boolean alaw:new boolean[]{false,true}) {
             byte[] oracle=Files.readAllBytes(new File(fixtures,alaw?"g711-pcma.pcm":"g711-pcmu.pcm").toPath());
             for(int i=0;i<256;i++)check(AudioRenderer.decode(i,alaw)==sample(oracle,i*2),"G711 reference "+alaw+" "+i);
@@ -80,7 +81,9 @@ public final class CoreTest {
         check(wave.samples==800&&wave.rate==8000,"waveform sample rate and duration");
         check(wave.minimum[500]==0&&wave.maximum[500]==0,"missing region is silent waveform");
         check(wave.maximum[100]==8,"waveform reflects decoded PCM");
-        check(wave.markers.size()==1&&wave.markers.get(0).startMs==60&&wave.markers.get(0).endMs==80,"waveform exact loss marker interval");
+        List<WaveformData.Marker> losses=new ArrayList<>();
+        for(WaveformData.Marker marker:wave.markers)if(marker.kind.equals("LOSS"))losses.add(marker);
+        check(losses.size()==1&&losses.get(0).startMs==60&&losses.get(0).endMs==80,"waveform exact loss marker interval");
         Analysis compressed=read("g729.pcap");RtpStream g729=compressed.streams.get(0);
         check(g729.codec.equals("G729")&&g729.playable()&&g729.seconds()==2,"G729 negotiated and 10-byte frames timed");
         File g729Wav=new File(output,"g729.wav");AudioRenderer.render(compressed.streams,g729Wav);

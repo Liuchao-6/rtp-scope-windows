@@ -12,9 +12,12 @@ final class MediaDecoder implements Closeable {
     private final G722Decoder g722;
     private File amrFile;private InputStream amrInput;
     MediaDecoder(RtpStream stream,int rate)throws IOException {
+        this(stream,rate,null);
+    }
+    MediaDecoder(RtpStream stream,int rate,RtpTimeline timeline)throws IOException {
         this.stream=stream;this.rate=rate;g729=stream.codec.startsWith("G729")?new G729Codec():null;g722=stream.codec.equals("G722")?new G722Decoder():null;
         try{opus=stream.codec.equals("OPUS")?new OpusDecoder(rate,1):null;}catch(OpusException e){throw new IOException("无法初始化 Opus 解码器",e);}
-        if(CodecSupport.amr(stream)){amrFile=CodecSupport.decode(stream,rate);amrInput=new BufferedInputStream(new FileInputStream(amrFile));}
+        if(CodecSupport.amr(stream)){amrFile=CodecSupport.decode(stream,rate,timeline);amrInput=new BufferedInputStream(new FileInputStream(amrFile));}
     }
     short[] decode(byte[] payload)throws IOException {
         if(amrInput!=null){int count=AudioRenderer.sampleCount(stream,payload)*rate/stream.clock;short[] out=new short[count];for(int i=0;i<count;i++){int a=amrInput.read(),b=amrInput.read();if(a<0||b<0)throw new IOException("AMR 解码输出不完整");out[i]=(short)(a|(b<<8));}return out;}

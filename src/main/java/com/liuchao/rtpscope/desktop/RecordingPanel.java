@@ -45,7 +45,7 @@ final class RecordingPanel extends JPanel {
         timer=new javax.swing.Timer(250,e->{if(player.ready())waveform.setPosition(player.position());});timer.start();refreshModels();
         setTransferHandler(new TransferHandler(){public boolean canImport(TransferSupport s){return jobDone()&&s.isDataFlavorSupported(DataFlavor.javaFileListFlavor);}public boolean importData(TransferSupport s){try{for(Object f:(List<?>)s.getTransferable().getTransferData(DataFlavor.javaFileListFlavor))if(f instanceof File)add((File)f);return true;}catch(Exception e){status.setText(Ui.error(e));return false;}}});
     }
-    private boolean jobDone(){return job==null||job.isDone();}
+    boolean jobDone(){return job==null||job.isDone();}
     private void choose(){if(!jobDone())return;JFileChooser fc=new JFileChooser();fc.setMultiSelectionEnabled(true);fc.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("录音 WAV / MP3 / M4A / AAC / FLAC","wav","mp3","m4a","aac","flac","amr","awb"));if(fc.showOpenDialog(this)==JFileChooser.APPROVE_OPTION)for(File f:fc.getSelectedFiles())add(f);}
     void add(File file){for(int i=0;i<entries.size();i++)if(entries.get(i).source.equals(file)){files.setSelectedIndex(i);return;}Entry e=new Entry(file,file.getName());entries.addElement(e);if(active==null)files.setSelectedValue(e,true);}
     void addPrepared(File file,String name,String left,String right){Entry e=new Entry(file,name);e.wav=file;e.owned=true;e.left=left;e.right=right;entries.addElement(e);files.setSelectedValue(e,true);}

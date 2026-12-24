@@ -26,7 +26,13 @@ public final class LocalCaptureTest {
     static void send(DatagramSocket sender,int port,byte[] data,int n)throws Exception{for(int i=0;i<n;i++){sender.send(new DatagramPacket(data,data.length,InetAddress.getLoopbackAddress(),port));if(i%10==0)Thread.sleep(2);}}
     static final byte[] SIP=("OPTIONS sip:test@127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-local\r\nFrom: <sip:1001@127.0.0.1>;tag=a\r\nTo: <sip:1002@127.0.0.1>\r\nCall-ID: local-capture-synthetic\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n").getBytes(StandardCharsets.UTF_8);
     public static void main(String[] args)throws Exception{
-        if(args[0].equals("--parent")){Files.write(new File(args[1]).toPath(),ManagementFactory.getRuntimeMXBean().getName().split("@")[0].getBytes(StandardCharsets.UTF_8));Thread.sleep(30000);return;}
+        if(args[0].equals("--parent")){
+            // Publish the PID only after the write completes: the observer waits for file existence.
+            Path pid=new File(args[1]).toPath(),pending=pid.resolveSibling(pid.getFileName()+".tmp");
+            Files.write(pending,ManagementFactory.getRuntimeMXBean().getName().split("@")[0].getBytes(StandardCharsets.UTF_8));
+            Files.move(pending,pid,java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            Thread.sleep(30000);return;
+        }
         File out=new File(args[0]);
         check(CaptureOptions.filter("",0,"",false,"").isEmpty(),"default is unrestricted");
         check(CaptureOptions.filter("192.0.2.1",1,"5060,10000-20000",false,"").equals("host 192.0.2.1 and (tcp or udp) and (port 5060 or portrange 10000-20000)"),"simple terms combine bidirectionally with AND and port OR");

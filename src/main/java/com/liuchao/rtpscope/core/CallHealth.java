@@ -33,7 +33,7 @@ public final class CallHealth {
     public final Call call;
     public SipMessage invite,answer,end;
     public String state="未知",endSide="未知",reason="未捕获";
-    public long startUs=-1,answerUs=-1,endUs=-1,lastUs=-1;
+    public long ackUs=-1,startUs=-1,answerUs=-1,endUs=-1,lastUs=-1;
     public final List<Finding> findings=new ArrayList<>();
     private CallHealth(Call c){call=c;}
     public static CallHealth inspect(Analysis a,String id){
@@ -86,7 +86,7 @@ public final class CallHealth {
         }
         boolean ack=false;Set<String> seen=new HashSet<>();int retries=0;
         for(SipMessage m:ms){
-            if(method(m).equals("ACK")&&h.answerUs>=0&&m.timeUs>=h.answerUs&&number(m.cseq).equals(number(h.answer.cseq))&&dialog(h,m))ack=true;
+            if(method(m).equals("ACK")&&h.answerUs>=0&&m.timeUs>=h.answerUs&&number(m.cseq).equals(number(h.answer.cseq))&&dialog(h,m)){ack=true;if(h.ackUs<0)h.ackUs=m.timeUs;}
             String key=m.src+"|"+m.dst+"|"+m.raw();if(!m.incomplete&&!seen.add(key))retries++;
             int code=status(m);if(code>=400)h.findings.add(new Finding(code==401||code==407?"信息":"关注","SIP 响应",m.firstLine,m));
         }
@@ -98,6 +98,10 @@ public final class CallHealth {
         for(RtpStream s:call.streams){
             if(s.encrypted||!s.playable()&&!s.isDtmf())h.findings.add(new Finding("信息","媒体解码",s.codec+" · "+s.note,s));
             if(!s.isDtmf()){directions.add(s.src+">"+s.dst);if(!s.packets.isEmpty())h.lastUs=Math.max(h.lastUs,s.packets.get(s.packets.size()-1).timeUs);}
+            if(s.timing!=null){
+                RtpDiagnostics.Summary d=s.timing;
+                h.findings.add(new Finding(d.anomalies()+d.reused>0?"关注":"信息","RTP 时钟 / Marker",s.src+" → "+s.dst+" · "+s.codec+" · "+d.evidence(),s));
+            }
             if(s.quality!=null&&reports.add(s.quality)){
                 QualityAnalyzer.Report r=s.quality;
                 if(r.lost>0)h.findings.add(new Finding("关注","RTP 序号缺口",r.lost+" 包，缺包率 "+String.format(Locale.ROOT,"%.2f%%",r.lossPercent())+" · "+s.src+" → "+s.dst,s));

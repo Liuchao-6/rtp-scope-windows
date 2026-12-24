@@ -1,9 +1,10 @@
 """Build/test the standalone Windows app and package a verified private runtime."""
 from pathlib import Path
 import hashlib,json,os,shutil,subprocess,sys,zipfile
+import update_package
 
 ROOT=Path(__file__).resolve().parents[1]
-VERSION='0.10.5'
+VERSION='0.11.1'
 TOOLS=ROOT/'.tools'; BUILD=ROOT/'build'; DIST=ROOT/'dist'
 RUNTIME=TOOLS/'runtime'
 JAVA=RUNTIME/'bin/java.exe'
@@ -35,6 +36,16 @@ def checksum(path):path.with_name(path.name+'.sha256').write_text(hashlib.sha256
 
 def main():
     BUILD.mkdir(exist_ok=True);DIST.mkdir(exist_ok=True);runtime()
+    signer=BUILD/'UpdateSign.exe'
+    run([CSC,'/nologo','/codepage:65001','/out:build/UpdateSign.exe',ROOT/'tools/UpdateSign.cs'])
+    can_sign=subprocess.run([signer,'available'],cwd=ROOT).returncode==0
+    if not can_sign and '--require-signature' in sys.argv:
+        raise SystemExit('Use the original Windows publisher account to sign updates.')
+    updater=[CSC,'/nologo','/platform:x64','/optimize+','/utf8output','/codepage:65001',
+             '/reference:System.Windows.Forms.dll','/reference:System.Web.Extensions.dll',
+             '/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll',
+             '/resource:launcher/update-public.xml,UpdatePublicKey']
+    run(updater+['/target:winexe','/win32manifest:launcher/app.manifest','/out:build/HuatanUpdate.exe',ROOT/'launcher/Updater.cs'])
     run([CSC,'/nologo','/target:winexe','/platform:x64','/optimize+','/utf8output','/codepage:65001','/out:build/HuatanCapture.exe']+sorted((ROOT/'capture').glob('*.cs')))
     run([sys.executable,ROOT/'tools/make_demo_capture.py'])
     compiler=TOOLS/'ecj.jar'
@@ -57,6 +68,8 @@ def main():
     for p in (ROOT/'src/main/resources').rglob('*'):
         if p.is_file():target=classes/p.relative_to(ROOT/'src/main/resources');target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(p,target)
     if '--skip-tests' not in sys.argv:
+        run(updater+['/target:exe','/main:UpdaterTest','/out:build/UpdaterTest.exe',ROOT/'launcher/Updater.cs',ROOT/'tests/UpdaterTest.cs'])
+        run([BUILD/'UpdaterTest.exe'])
         tests=BUILD/'test-classes';tests.mkdir(exist_ok=True)
         run([JAVA,'-jar',compiler,'-1.8','-encoding','UTF-8','-nowarn','-classpath',os.pathsep.join([str(classes),libraries]),'-d',tests]+sorted((ROOT/'tests').glob('*.java')))
         cp=os.pathsep.join([str(classes.relative_to(ROOT)),str(tests.relative_to(ROOT)),str(laf.relative_to(ROOT)),str(crypto.relative_to(ROOT)),str(speech.relative_to(ROOT)),str(speech_native.relative_to(ROOT))])
@@ -82,6 +95,7 @@ def main():
     if product.exists():shutil.rmtree(product)
     (product/'app').mkdir(parents=True,exist_ok=True)
     shutil.copy2(BUILD/'HuatanCapture.exe',product/'app/HuatanCapture.exe')
+    shutil.copy2(BUILD/'HuatanUpdate.exe',product/'app/HuatanUpdate.exe')
     jar=product/'app/chaoge-huatan.jar'
     with zipfile.ZipFile(jar,'w',zipfile.ZIP_DEFLATED) as z:
         z.writestr('META-INF/MANIFEST.MF','Manifest-Version: 1.0\r\nMain-Class: com.liuchao.rtpscope.desktop.DesktopApp\r\nClass-Path: lib/flatlaf-3.6.2.jar \r\n lib/bcprov-jdk15to18-1.78.1.jar \r\n lib/sherpa-onnx-jvm-2.0.1.jar \r\n lib/sherpa-onnx-native-lib-win-x64-2.0.1.jar\r\n\r\n')
@@ -111,6 +125,14 @@ def main():
         assert z.testzip() is None
         assert not any(name.lower().endswith('.md') for name in z.namelist())
     checksum(archive)
+    for name in ('update.json.sig','update.json'):
+        (DIST/name).unlink(missing_ok=True)
+    if can_sign:
+        update_package.package(product,archive,VERSION,signer)
+        if '--skip-tests' not in sys.argv:
+            run([BUILD/'UpdaterTest.exe',product])
+    else:
+        print('Portable build only: no signed update generated.')
     source=DIST/('ChaogeHuatan-windows-source-'+VERSION+'.zip')
     with zipfile.ZipFile(source,'w',zipfile.ZIP_DEFLATED) as z:
         for folder in ['src','launcher','capture','tools','tests','third_party','packaging']:

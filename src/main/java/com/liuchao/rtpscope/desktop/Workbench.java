@@ -16,6 +16,7 @@ final class Workbench extends JPanel {
         job=new SwingWorker<File,Void>(){File target;protected File doInBackground()throws Exception{target=File.createTempFile("huatan-rtp-transcript-",".wav");try{boolean[] enabled=new boolean[tracks.size()];Arrays.fill(enabled,true);PcmTracks.mix(tracks,offsets,enabled,tracks.size()==2,target);if(isCancelled())throw new InterruptedIOException("转写准备已取消");return target;}catch(Exception e){target.delete();throw e;}}protected void done(){capture.preparingTranscript(false);if(closed){if(target!=null)target.delete();return;}try{recording.addPrepared(get(),"RTP 通话音频",labels.get(0),labels.size()>1?labels.get(1):"右声道");workspaces.setSelectedIndex(2);}catch(Exception e){JOptionPane.showMessageDialog(Workbench.this,Ui.error(e));}}};job.execute();
     });}
     boolean capturing(){return localCapture.running();}
+    boolean updateBlocked(){return localCapture.updateBlocked()||!recording.jobDone()||job!=null&&!job.isDone()||!pending.isEmpty();}
     void stopCapture(){localCapture.stop();}
     boolean confirmExit(){return localCapture.confirmExit();}
     void close(){closed=true;pending.clear();pendingTimer.stop();if(job!=null)job.cancel(true);localCapture.close();recording.close();}

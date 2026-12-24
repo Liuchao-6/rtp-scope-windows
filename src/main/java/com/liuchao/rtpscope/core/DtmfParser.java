@@ -66,7 +66,7 @@ public final class DtmfParser {
     public static long mediaBase(RtpStream s){return RtpTimeline.of(s).firstTimestamp();}
     public static double audioStartMs(Event e,RtpStream s,long origin){return audioStartMs(e,s,origin,RtpTimeline.of(s));}
     public static double audioStartMs(Event e,RtpStream s,long origin,long base){return audioStartMs(e,s,origin);}
-    public static double audioStartMs(Event e,RtpStream s,long origin,RtpTimeline timeline){return e.type==Type.RTP_EVENT&&e.clock==s.clock?(s.firstUs()-origin)/1000.0+timeline.milliseconds(e.timestamp,e.firstSeenUs):(e.firstSeenUs-origin)/1000.0;}
+    public static double audioStartMs(Event e,RtpStream s,long origin,RtpTimeline timeline){if(timeline.mode!=0)return timeline.atArrival(e.firstSeenUs);return e.type==Type.RTP_EVENT&&e.clock==s.clock?(s.firstUs()-origin)/1000.0+timeline.milliseconds(e.timestamp,e.firstSeenUs):(e.firstSeenUs-origin)/1000.0;}
     public static String key(int number) {
         if(number<=9)return String.valueOf(number);
         if(number==10)return "*";if(number==11)return "#";

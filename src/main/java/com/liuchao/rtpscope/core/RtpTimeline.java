@@ -76,19 +76,77 @@ public final class RtpTimeline {
     public final long samples;
     public final int repairs;
     private RtpTimeline(RtpStream stream){
-        this.stream=stream;clock=new Clock(stream);List<Frame> raw=new ArrayList<>();int index=0;
+        mode=0;this.stream=stream;clock=new Clock(stream);List<Frame> raw=new ArrayList<>();int index=0;
         for(RtpPacket p:stream.packets){long ticks=clock.add(p,index);raw.add(new Frame(index++,ticks,clock.sequence,clock.segmentId));}
         frames=raw;for(int n=0;n<frames.size();n++){Frame f=frames.get(n);frames.set(n,new Frame(f.index,f.ticks-clock.min,f.sequence,f.segment));}
         frames.sort(Comparator.comparingLong((Frame f)->f.ticks).thenComparingLong(f->f.sequence));
         samples=clock.max-clock.min;repairs=Math.max(0,clock.segments.size()-1);
     }
+    public static final String[] MODES={"智能修复","原始 RTP 时间戳","序号连续","抓包到达","模拟缓冲 20 ms","模拟缓冲 40 ms","模拟缓冲 60 ms","模拟缓冲 100 ms","模拟缓冲 200 ms"};
+    private static final int[] BUFFER={20,40,60,100,200};
+    private long[] positions;
+    public int late;
+    public final int mode;
+    public static RtpTimeline preview(RtpStream s,int mode){
+        return mode==0?of(s):new RtpTimeline(s,mode);
+    }
+    /** Fixed playout deadline simulation: no PLC or adaptive buffer. Keep late frames on the axis as gaps. */
+    private RtpTimeline(RtpStream s,int mode){
+        if(mode<1||mode>=MODES.length)throw new IllegalArgumentException("时间轴模式无效");
+        if((mode>=3)&&s.quality!=null&&!s.quality.reliableTimestamps)throw new IllegalArgumentException("缺少可靠抓包时间，无法使用此模式");
+        this.mode=mode;stream=s;clock=null;repairs=0;
+        positions=new long[s.packets.size()];frames=new ArrayList<>();
+        long high=0,lastTs=0,base=0,min=0,max=0;
+        int segment=0,index=0;
+        for(RtpPacket p:s.packets){
+            if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
+            long seq=index==0?p.sequence:high+(short)(p.sequence-high);
+            if(Math.abs(seq-high)>3000){segment++;high=seq;}
+            high=Math.max(high,seq);
+            if(index>0)base+=(int)(p.timestamp-lastTs);
+            lastTs=p.timestamp;
+            long arrival=Math.round((p.timeUs-s.firstUs())*s.clock/1000000.);
+            long ticks=mode==3?arrival:base;
+            positions[index]=ticks;
+            if(mode>=4&&arrival>ticks+BUFFER[mode-4]*s.clock/1000L)late++;
+            else frames.add(new Frame(index,ticks,seq,segment));
+            min=Math.min(min,ticks);max=Math.max(max,ticks+duration(s,p));index++;
+        }
+        if(mode==2){
+            frames.sort(Comparator.comparingInt((Frame f)->f.segment).thenComparingLong(f->f.sequence));
+            min=max=0;long at=0;Frame previous=null;
+            for(Frame f:frames){
+                if(previous==null||previous.segment!=f.segment||previous.sequence!=f.sequence){
+                    at=max;max+=duration(s,s.packets.get(f.index));previous=f;
+                }
+                positions[f.index]=at;
+            }
+        }
+        for(int i=0;i<positions.length;i++)positions[i]-=min;
+        for(int i=0;i<frames.size();i++){
+            Frame f=frames.get(i);frames.set(i,new Frame(f.index,positions[f.index],f.sequence,f.segment));
+        }
+        frames.sort(Comparator.comparingLong((Frame f)->f.ticks).thenComparingLong(f->f.sequence));
+        samples=max-min;
+    }
+    public double packetMs(int index){
+        if(positions==null){positions=new long[stream.packets.size()];for(Frame f:frames)positions[f.index]=f.ticks;}
+        return positions[index]*1000./stream.clock;
+    }
+    public double atArrival(long us){
+        int lo=0,hi=stream.packets.size();
+        while(lo<hi){int m=(lo+hi)>>>1;if(stream.packets.get(m).timeUs<us)lo=m+1;else hi=m;}
+        if(lo==hi&&lo>0)lo--;
+        return hi==0&&stream.packets.isEmpty()?0:packetMs(lo)+(us-stream.packets.get(lo).timeUs)/1000.;
+    }
     public static RtpTimeline of(RtpStream stream){return new RtpTimeline(stream);}
     public static double seconds(RtpStream stream){Clock c=new Clock(stream);int index=0;for(RtpPacket p:stream.packets)c.add(p,index++);return (c.max-c.min)/(double)stream.clock;}
     private static int duration(RtpStream s,RtpPacket p){return s.playable()?AudioRenderer.sampleCount(s,p):0;}
     public double milliseconds(long timestamp,long timeUs){
+        if(mode!=0)return atArrival(timeUs);
         if(clock.segments.isEmpty())return 0;Segment chosen=clock.segments.get(0);
         for(Segment s:clock.segments)if(s.timeUs<=timeUs)chosen=s;else break;
         return (chosen.ticks+(int)(timestamp-chosen.timestamp)-clock.min)*1000.0/stream.clock;
     }
-    public long firstTimestamp(){return stream.packets.isEmpty()?0:stream.packets.get(0).timestamp+clock.min;}
+    public long firstTimestamp(){return stream.packets.isEmpty()?0:stream.packets.get(0).timestamp+(mode==0?clock.min:0);}
 }

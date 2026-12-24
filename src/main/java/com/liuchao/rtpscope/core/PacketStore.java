@@ -21,7 +21,10 @@ public final class PacketStore implements Closeable {
         try{writer=new DataOutputStream(new BufferedOutputStream(new FileOutputStream(file),262144));reader=new RandomAccessFile(file,"r");}catch(IOException e){if(writer!=null)writer.close();file.delete();throw e;}
     }
     long append(long time,long timestamp,int sequence,boolean marker,byte[] payload,int from,int end)throws IOException{
-        long at=position;writer.writeLong(time);writer.writeLong(timestamp);writer.writeInt(sequence);writer.writeBoolean(marker);writer.writeInt(end-from);writer.write(payload,from,end-from);position+=25L+end-from;return at;
+        return append(time,timestamp,sequence,marker,payload,from,end,0);
+    }
+    long append(long time,long timestamp,int sequence,boolean marker,byte[] payload,int from,int end,int frameNumber)throws IOException{
+        long at=position;writer.writeLong(time);writer.writeLong(timestamp);writer.writeInt(sequence);writer.writeBoolean(marker);writer.writeInt(end-from);writer.writeInt(frameNumber);writer.write(payload,from,end-from);position+=29L+end-from;return at;
     }
     long position(){return position;}
     long appendBytes(byte[] bytes,int offset,int length)throws IOException{
@@ -38,7 +41,7 @@ public final class PacketStore implements Closeable {
     }
     private static long longAt(byte[] data,int at){long v=0;for(int i=0;i<8;i++)v=(v<<8)|(data[at+i]&255L);return v;}
     RtpPacket packet(long offset){
-        try{byte[] h=bytes(offset,25);RtpPacket p=new RtpPacket();p.timeUs=longAt(h,0);p.timestamp=longAt(h,8);p.sequence=((h[16]&255)<<24)|((h[17]&255)<<16)|((h[18]&255)<<8)|(h[19]&255);p.marker=h[20]!=0;p.storedLength=((h[21]&255)<<24)|((h[22]&255)<<16)|((h[23]&255)<<8)|(h[24]&255);p.store=this;p.payloadOffset=offset+25;return p;}catch(IOException e){throw new UncheckedIOException(e);}
+        try{byte[] h=bytes(offset,29);RtpPacket p=new RtpPacket();p.timeUs=longAt(h,0);p.timestamp=longAt(h,8);p.sequence=((h[16]&255)<<24)|((h[17]&255)<<16)|((h[18]&255)<<8)|(h[19]&255);p.marker=h[20]!=0;p.storedLength=((h[21]&255)<<24)|((h[22]&255)<<16)|((h[23]&255)<<8)|(h[24]&255);p.store=this;p.frameNumber=((h[25]&255)<<24)|((h[26]&255)<<16)|((h[27]&255)<<8)|(h[28]&255);p.payloadOffset=offset+29;return p;}catch(IOException e){throw new UncheckedIOException(e);}
     }
     public File file(){return file;}
     public synchronized Closeable retain()throws IOException{

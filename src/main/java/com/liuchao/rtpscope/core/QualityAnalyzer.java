@@ -50,7 +50,7 @@ public final class QualityAnalyzer {
         for(RtpStream s:candidates){List<RtpStream> group=groups.get(s.transportKey());if(group!=null)group.add(s);}
         Map<String,Report> reports=new HashMap<>();
         int index=0;for(Map.Entry<String,List<RtpStream>> group:groups.entrySet()){if(progress!=null)progress.stage("RTP 质量分析 · "+(++index)+" / "+groups.size()+" 路");reports.put(group.getKey(),analyze(group.getValue(),reliable));}
-        for(RtpStream stream:visible){stream.quality=reports.get(stream.transportKey());stream.lost=stream.quality.lost;stream.duplicates=stream.quality.duplicates;}
+        for(RtpStream stream:visible){stream.quality=reports.get(stream.transportKey());stream.timing=RtpDiagnostics.summary(stream,reliable);stream.lost=stream.quality.lost;stream.duplicates=stream.quality.duplicates;}
     }
     public static Report analyze(List<RtpStream> streams,boolean reliable) {
         Report report=new Report();report.reliableTimestamps=reliable;

@@ -32,11 +32,69 @@ public final class UpdateTest {
     private static void layout(Container parent){parent.doLayout();for(Component child:parent.getComponents())if(child instanceof Container)layout((Container)child);}
     private static void image(UpdateManager.View view,Path output,int width)throws Exception{
         view.setSize(width,540);layout(view);layout(view);
-        for(JButton button:new JButton[]{view.retry,view.download,view.ignore,view.later})if(button.isVisible())check(SwingUtilities.convertRectangle(button.getParent(),button.getBounds(),view).x+button.getWidth()<=view.getWidth(),"update button fits "+width+"px: "+button.getText());
+        for(JButton button:new JButton[]{view.retry,view.download,view.ignore,view.later,view.install})if(button.isVisible())check(view.contains(SwingUtilities.convertPoint(button,button.getWidth()-1,button.getHeight()-1,view)),"update button fits "+width+"px: "+button.getText());
         check(view.notes.getWidth()>300&&view.notes.getHeight()>100,"release notes retain readable area");
         BufferedImage image=new BufferedImage(view.getWidth(),view.getHeight(),BufferedImage.TYPE_INT_RGB);Graphics2D g=image.createGraphics();view.printAll(g);g.dispose();javax.imageio.ImageIO.write(image,"png",output.toFile());
     }
 
+    private static final class Trial extends UpdateSession {
+        boolean installed,restart,closed,mustFallback;
+        public Plan plan(String tag){return new Plan(2400000,88600000,false);}
+        public void download(boolean full,java.util.function.LongConsumer progress)throws IOException{
+            if(mustFallback&&!full)throw new IOException("component");
+            progress.accept(full?88600000:2400000);
+        }
+        public void apply(boolean restart){this.restart=restart;installed=true;}
+        public void close(){closed=true;}
+    }
+    private static void awaitState(UpdateManager manager,java.util.function.BooleanSupplier expected)throws Exception {
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        while(System.nanoTime()<until){
+            AtomicBoolean ok=new AtomicBoolean();
+            edt(()->ok.set(expected.getAsBoolean()));
+            if(ok.get())return;
+            Thread.sleep(25);
+        }
+        throw new AssertionError("update dialog state timeout: "+view(manager).message.getText());
+    }
+    private static void signedActions(Path dir,File output,String tag)throws Exception {
+        UpdateChecker.Release signed=UpdateChecker.parse(bytes(release(tag).replace("\"size\":200","\"name\":\"update.json\"},{\"name\":\"update.json.sig\"")));
+        check(signed.signedAssets,"detect signed release assets");
+        for(boolean restart:new boolean[]{false,true}){
+            AtomicReference<UpdateManager> ref=new AtomicReference<>();
+            AtomicBoolean busy=new AtomicBoolean(true);
+            Trial trial=new Trial();trial.mustFallback=restart;
+            edt(()->{
+                UpdateManager manager=new UpdateManager(new JPanel(),new UpdateSettings(dir.resolve("signed.properties")),()->signed,uri->{throw new AssertionError("unexpected browser");});
+                ref.set(manager);manager.sessions=()->trial;
+                manager.lifecycle(busy::get,()->manager.beforeExit());
+                manager.check(true);
+            });
+            UpdateManager m=ref.get();
+            UpdateManager.View v=view(m);
+            try{
+                awaitState(m,()->v.install.isVisible()&&v.message.getText().contains("2.40 MB"));
+                edt(()->{image(v,output.toPath().resolve("windows-update-incremental.png"),600);v.install.doClick();});
+                if(restart){
+                    awaitState(m,()->v.fullFallback);
+                    edt(()->v.install.doClick());
+                    awaitState(m,()->v.message.getText().startsWith("完整更新"));
+                    edt(()->v.install.doClick());
+                }
+                awaitState(m,()->v.install.getText().equals("立即重启更新"));
+                edt(()->{
+                    v.install.doClick();check(!trial.installed,"busy tasks prevent restart");
+                    if(!restart){
+                        v.later.doClick();check(!trial.installed,"deferred update does not install on hide");
+                        check(!m.beforeExit(),"deferred update waits for work to finish");
+                    }
+                    busy.set(false);
+                    if(restart)v.install.doClick();else check(m.beforeExit(),"deferred exit allowed");
+                    check(trial.installed&&trial.restart==restart,"handoff respects selected exit action");
+                });
+            }finally{edt(m::close);}
+        }
+    }
     public static int run(File output)throws Exception {
         checks=0;
         final String nextVersion=futureVersion(1),nextTag="v"+nextVersion;
@@ -99,6 +157,7 @@ public final class UpdateTest {
             edt(()->manager.get().check(false));check(fetches.get()==1,"manual check also throttles next startup attempt");
         }finally{unblock.countDown();edt(()->manager.get().close());}
 
+        signedActions(dir,output,nextTag);
         AtomicReference<UpdateManager> failed=new AtomicReference<>();UpdateSettings failedSettings=new UpdateSettings(dir.resolve("offline.properties"));
         edt(()->{failed.set(new UpdateManager(new JPanel(),failedSettings,()->{throw new SocketTimeoutException("test network unavailable");},opened::set));failed.get().check(true);});
         try{waitFor(failed.get());edt(()->check(view(failed.get()).heading.getText().contains("无法检查")&&view(failed.get()).retry.isEnabled(),"offline manual check offers retry"));}

@@ -7,10 +7,24 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("超哥话探")]
 [assembly: System.Reflection.AssemblyDescription("SIP · RTP 通话分析")]
 [assembly: System.Reflection.AssemblyProduct("超哥话探")]
-[assembly: System.Reflection.AssemblyVersion("0.10.5.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.10.5.0")]
+[assembly: System.Reflection.AssemblyVersion("0.11.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.1.0")]
 
 internal static class Launcher {
+    // Windows locks a running helper. Clean only completed sessions on next launch.
+    private static void CleanUpdates(string root) {
+        try {
+            foreach (var dir in new DirectoryInfo(root).GetDirectories(".huatan-update-*")) {
+                if (!System.Text.RegularExpressions.Regex.IsMatch(dir.Name, @"^\.huatan-update-[0-9]+$") ||
+                    (dir.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                string marker = Path.Combine(dir.FullName, "finished");
+                if (!File.Exists(marker)) continue;
+                File.Delete(Path.Combine(dir.FullName, "HuatanUpdate.exe"));
+                File.Delete(marker);
+                dir.Delete(false);
+            }
+        } catch (IOException) {} catch (UnauthorizedAccessException) {}
+    }
     // ProcessStartInfo.Arguments follows Windows command-line quoting, without a shell.
     private static string Quote(string value) {
         StringBuilder b = new StringBuilder("\""); int slashes = 0;
@@ -26,6 +40,7 @@ internal static class Launcher {
     private static int Main(string[] args) {
         try {
             string root = AppDomain.CurrentDomain.BaseDirectory;
+            if (args.Length == 0 || args[0] != "--diagnostics") CleanUpdates(root);
             string runtime = Path.Combine(root, "runtime", "bin", "javaw.exe");
             string jar = Path.Combine(root, "app", "chaoge-huatan.jar");
             if (!File.Exists(runtime) || !File.Exists(jar)) throw new IOException("请先完整解压文件夹，再运行 ChaogeHuatan.exe。");

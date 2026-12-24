@@ -18,6 +18,7 @@ final class UpdateChecker {
     static final class Release {
         final String tag,version,title,notes;
         final URI page;
+        boolean signedAssets;
         Release(String tag,String title,String notes){
             this.tag=tag;version=tag.startsWith("v")?tag.substring(1):tag;
             this.title=title;this.notes=notes;page=URI.create(RELEASES+"/tag/"+tag);
@@ -60,7 +61,12 @@ final class UpdateChecker {
         // Derive the destination from our fixed repository and a validated version tag.
         // URLs and Markdown supplied by the response never become executable content.
         String title=string(object.get("name")),notes=string(object.get("body"));
-        return new Release(tag,title.isEmpty()?"超哥话探 "+tag:title,notes.isEmpty()?"此版本未填写更新说明，可到 GitHub 发布页查看。":notes);
+        Release release=new Release(tag,title.isEmpty()?"超哥话探 "+tag:title,notes.isEmpty()?"此版本未填写更新说明，可到 GitHub 发布页查看。":notes);
+        Set<String> assets=new HashSet<>();
+        if(object.get("assets") instanceof List)for(Object asset:(List<?>)object.get("assets"))
+            if(asset instanceof Map)assets.add(string(((Map<?,?>)asset).get("name")));
+        release.signedAssets=assets.contains("update.json")&&assets.contains("update.json.sig");
+        return release;
     }
     private static String string(Object value){return value instanceof String?(String)value:"";}
     private static IOException invalid(){return new IOException("版本信息格式不受支持，请到发布页查看。");}
