@@ -5,11 +5,17 @@ import java.util.*;
 
 /** RTP clock segments, with capture-time recovery for restarts and persistent clock lag. */
 public final class RtpTimeline {
+    // A timestamp jump that disagrees with capture time by more than two seconds
+    // is treated as a clock discontinuity.  The old five-second floor allowed
+    // the 2.7-second forward half of a forward/backward RTP excursion to look
+    // like real silence; the following rollback then started a new segment and
+    // inflated the rendered audio repeatedly.
+    private static final double DISCONTINUITY_MIN_MS=2000;
     private static final long LAG_TOLERANCE_US=80000, LAG_REPAIR_TOLERANCE_US=20000, LAG_CONFIRMATION_US=500000;
     private static final int LAG_LOOKAHEAD=512;
     public static boolean discontinuity(long timestampDelta,long arrivalUs,int clock){
         double mediaMs=timestampDelta*1000.0/clock,arrivalMs=arrivalUs/1000.0;
-        return Math.abs(mediaMs-arrivalMs)>Math.max(5000,Math.abs(arrivalMs)*0.1)
+        return Math.abs(mediaMs-arrivalMs)>Math.max(DISCONTINUITY_MIN_MS,Math.abs(arrivalMs)*0.1)
             || mediaMs < -1000 && arrivalMs>=0;
     }
     private static final class Segment {

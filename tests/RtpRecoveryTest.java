@@ -22,6 +22,16 @@ public final class RtpRecoveryTest {
         DtmfParser.Event e=new DtmfParser.Event();e.src=jump.src;e.dst=jump.dst;e.ssrc=jump.ssrc;e.clock=8000;e.timestamp=776311832;e.firstSeenUs=690000;e.durationTicks=80;e.key="5";
         wave.addEvents(Collections.singletonList(e),Collections.singletonList(jump));check(wave.markers.stream().anyMatch(m->m.kind.equals("DTMF")&&Math.abs(m.startMs-670)<.001),"2833 key uses the correct clock segment after reset");
         RtpStream back=stream("192.0.2.2:10000");packet(back,28815,321024184,0);packet(back,28816,463840,180000);check(Math.abs(back.seconds()-.2)<.000001,"last-packet backward restart does not require a future packet to recover");
+        RtpStream excursion=stream("paired-excursion");
+        for(int n=0;n<13;n++){
+            long timestamp=n<4?160+n*160L:480+(n-4)*160L;
+            if(n==2)timestamp=22080;
+            else if(n==3)timestamp=22240;
+            packet(excursion,30000+n,timestamp,n*20000L);
+            if(n>=2&&n<=4)excursion.packets.get(excursion.packets.size()-1).marker=true;
+        }
+        RtpTimeline excursionTimeline=RtpTimeline.of(excursion);
+        check(excursionTimeline.repairs==2&&Math.abs(excursion.seconds()-.26)<.000001,"paired forward/backward timestamp excursion follows capture time instead of adding false silence");
         AudioRenderer.render(Arrays.asList(jump,back),wav);check(wav.length()==44+5600*2,"duplex playback uses recovered clock spans");
         RtpStream wrap=stream("wrap");packet(wrap,65534,0xffffffa0L,0);packet(wrap,0,224,40000);packet(wrap,65535,64,50000);packet(wrap,0,224,60000);packet(wrap,1,384,70000);
         check(RtpTimeline.of(wrap).repairs==0&&Math.abs(wrap.seconds()-.08)<.000001,"sequence/timestamp wrap, reorder and duplicates remain normal");AudioRenderer.render(Collections.singletonList(wrap),wav);check(wav.length()==44+640*2,"normal wrapped/reordered packets retain original duration");
