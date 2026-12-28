@@ -4,9 +4,9 @@
 
 **SIP · RTP 通话分析**，适用于 Windows 10 / 11 64 位，文件分析和语音识别均在本机完成。
 
-[下载便携版](https://github.com/Liuchao-6/rtp-scope-windows/releases/download/v0.11.2/ChaogeHuatan-0.11.2-win-x64.zip) · [离线语音模型](https://github.com/Liuchao-6/rtp-scope-windows/releases/download/v0.8.4/Huatan-SenseVoice-int8.zip) · [抓包图文教程](docs/windows-capture.md) · [Android 版](https://github.com/Liuchao-6/rtp-scope-android) · [反馈](https://github.com/Liuchao-6/rtp-scope-windows/issues)
+[下载便携版](https://github.com/Liuchao-6/rtp-scope-windows/releases/download/v0.11.3/ChaogeHuatan-0.11.3-win-x64.zip) · [离线语音模型](https://github.com/Liuchao-6/rtp-scope-windows/releases/download/v0.8.4/Huatan-SenseVoice-int8.zip) · [抓包图文教程](docs/windows-capture.md) · [Android 版](https://github.com/Liuchao-6/rtp-scope-android) · [反馈](https://github.com/Liuchao-6/rtp-scope-windows/issues)
 
-**0.11.2 更新**　修复 RTP 时间戳前跳后回退导致播放时长被拉长的问题，Windows 与 Android 同步修复。旧版用户请手动下载一次完整便携包，后续版本可在软件内更新。
+**0.11.3 更新**　修复 Windows 更新器被 Defender 行为防护误隔离的问题：更新器直接从安装目录运行，不再复制到随机隐藏目录；增量更新也不会替换正在运行的更新器。旧版用户请手动下载一次完整便携包，后续版本可在软件内更新。
 
 ## 解决的痛点
 

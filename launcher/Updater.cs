@@ -32,6 +32,10 @@ internal sealed class Updater {
     }
 
     const string Launcher = "ChaogeHuatan.exe";
+    // The updater is launched from app/ and must not replace itself while it
+    // is running.  Older manifests may still list this file, so ignore it in
+    // both delta and full installs for backwards-compatible hot updates.
+    const string Self = "app/HuatanUpdate.exe";
     const string Repository = "https://github.com/Liuchao-6/rtp-scope-windows/releases/download/";
     const long Limit = 512L * 1024 * 1024;
     readonly string root, stage, version;
@@ -89,6 +93,7 @@ internal sealed class Updater {
             bool needed = false;
             foreach (Entry file in asset.files) {
                 Validate(file);
+                if (file.path == Self) continue;
                 total += file.size;
                 Require(total <= 2*Limit && !inventory.ContainsKey(file.path));
                 inventory.Add(file.path, file);
@@ -96,7 +101,7 @@ internal sealed class Updater {
             }
             if (needed) changed.Add(asset);
         }
-        foreach (string path in new[]{Launcher,"app/chaoge-huatan.jar","app/HuatanUpdate.exe","runtime/bin/javaw.exe"})
+        foreach (string path in new[]{Launcher,"app/chaoge-huatan.jar","runtime/bin/javaw.exe"})
             Require(inventory.ContainsKey(path));
         Require(changed.Count > 0);
     }
@@ -151,13 +156,16 @@ internal sealed class Updater {
             string archive = Path.Combine(stage, asset.name);
             fetch(asset,archive);
             Require(Matches(archive,asset));
-            var entries = full ? inventory.Values.ToArray() : asset.files;
+            var entries = (full ? inventory.Values : asset.files.Where(f => f.path != Self)).ToArray();
             var expected = entries.ToDictionary(f => f.path);
             string prefix = full ? Path.GetFileNameWithoutExtension(asset.name) + "/" : "";
             using (var zip = ZipFile.OpenRead(archive)) {
                 foreach (var member in zip.Entries) {
                     Require(member.FullName.StartsWith(prefix,StringComparison.Ordinal));
                     string name = member.FullName.Substring(prefix.Length);
+                    // A legacy archive can contain the helper.  It is already
+                    // running from app/ and is intentionally left untouched.
+                    if (name == Self) continue;
                     Entry entry;
                     Require(expected.TryGetValue(name,out entry) && entry.size == member.Length);
                     expected.Remove(name);

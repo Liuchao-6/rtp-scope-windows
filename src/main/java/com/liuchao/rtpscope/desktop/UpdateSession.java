@@ -25,10 +25,14 @@ class UpdateSession implements AutoCloseable {
         Path root=jar.getParent().getParent();
         Path updater=jar.resolveSibling("HuatanUpdate.exe");
         if(!Files.isRegularFile(updater)||!Files.isRegularFile(root.resolve("ChaogeHuatan.exe")))throw new IOException("local");
+        // Run the installed helper in place.  Copying an unsigned updater into a
+        // random hidden directory and executing the copy is a common Defender
+        // behaviour-protection trigger (IDP.Generic).  The helper is excluded
+        // from delta installation, so it is safe for this process to remain in
+        // the application directory while the other files are replaced.
         stage=Files.createTempDirectory(root,".huatan-update-");
-        Path copy=Files.copy(updater,stage.resolve("HuatanUpdate.exe"));
         String pid=ManagementFactory.getRuntimeMXBean().getName().split("@",2)[0];
-        process=new ProcessBuilder(copy.toString(),tag,DesktopApp.VERSION,pid).directory(root.toFile()).start();
+        process=new ProcessBuilder(updater.toString(),tag,DesktopApp.VERSION,pid).directory(root.toFile()).start();
         commands=new OutputStreamWriter(process.getOutputStream(),StandardCharsets.US_ASCII);
         status=new BufferedReader(new InputStreamReader(process.getInputStream(),StandardCharsets.UTF_8));
     }

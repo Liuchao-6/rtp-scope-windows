@@ -44,7 +44,7 @@ internal static class UpdaterTest {
         var full=Zip(root,"ChaogeHuatan-1.1.0-win-x64.zip",app.Concat(new[]{java}).ToArray(),"ChaogeHuatan-1.1.0-win-x64/");
         var m=new Updater.Manifest{schema=1,version="1.1.0",product="ChaogeHuatan-win-x64",components=new[]{delta,runtime},full=full};
         Put(root,java,"next:"+java);
-        Put(root,exe,"old"); Put(root,jar,"old"); Put(root,"personal.txt","keep");
+        Put(root,exe,"old"); Put(root,jar,"old"); Put(root,helper,"old"); Put(root,"personal.txt","keep");
         byte[] body=Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(m));
         using(var key=new RSACryptoServiceProvider(2048,new CspParameters(24))) {
             key.PersistKeyInCsp=false;
@@ -62,7 +62,7 @@ internal static class UpdaterTest {
             update.Prepare(false,fetch);
             Check(Read(root,jar)=="old","no replacement before exit");
             Reject(()=>update.Install(()=>{throw new IOException("probe failed");}),"failed startup");
-            Check(!update.KeepBackup && Read(root,exe)=="old" && Read(root,jar)=="old" && !File.Exists(Path.Combine(root,helper)),"restore replaced and newly created files");
+            Check(!update.KeepBackup && Read(root,exe)=="old" && Read(root,jar)=="old" && Read(root,helper)=="old","restore replaced and keep running updater");
             update=plan();update.Prepare(false,fetch);
             using(File.Open(Path.Combine(root,jar),FileMode.Open,FileAccess.Read,FileShare.Read))
                 Reject(()=>update.Install(()=>{}),"locked component");
@@ -70,6 +70,7 @@ internal static class UpdaterTest {
             update=plan();update.Prepare(true,fetch);
             update.Install(()=>Check(Read(root,jar)=="next:"+jar,"full package"));
             Check(Read(root,"personal.txt")=="keep","preserve unrelated files");
+            Check(Read(root,helper)=="old","full package leaves running updater untouched");
         }
     }
     static void Integration(string root,string source) {
